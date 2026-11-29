@@ -112,8 +112,12 @@ window.RegistrationQuotaAvailability = (() => {
     if (message) message.textContent = error ? text('availability_error', 'Unable to load place availability.') : '';
   }
 
+  const consumerActive = () => ['competitions', 'org-registrations'].includes(registrationNavigationState.activeKey);
+
   async function refresh() {
-    if (!enabled()) return;
+    if (!enabled() || !consumerActive()) return;
+    const view = getActiveRegistrationView();
+    const viewScope = view?.capture();
     if (pending) return pending;
     const version = generation;
     loading = true;
@@ -136,11 +140,11 @@ window.RegistrationQuotaAvailability = (() => {
               || !Number.isSafeInteger(occupied) || occupied < 0) throw new Error('Invalid quota availability row');
           next.set(scope(row.category_id, row.style_id), { quota, occupied_places: occupied, status: row.status });
         }
-        if (version !== generation || !enabled()) return;
+        if (version !== generation || !enabled() || !view?.current(viewScope)) return;
         rows = next;
         ready = true;
       } catch {
-        if (version !== generation) return;
+        if (version !== generation || !view?.current(viewScope)) return;
         rows.clear();
         ready = false;
         error = text('availability_error', 'Unable to load place availability.');
@@ -170,7 +174,9 @@ window.RegistrationQuotaAvailability = (() => {
       document.getElementById('registrationModal')?.addEventListener('show.bs.modal', updateModal);
       window.addEventListener('registration:payment-instructions-updated', updateModal);
       document.getElementById('registrationQuotaAvailabilityRetry')?.addEventListener('click', refresh);
-      ['registration:school-registrations-updated', 'registration:organizer-registrations-updated'].forEach(name => window.addEventListener(name, refresh));
+      ['registration:school-registrations-updated', 'registration:organizer-registrations-updated'].forEach(name => window.addEventListener(name, event => {
+        if (event.detail?.financeChanged !== false) refresh();
+      }));
       new MutationObserver(() => {
         updateModal();
         updateFeedback();
@@ -178,7 +184,6 @@ window.RegistrationQuotaAvailability = (() => {
       }).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
       listening = true;
     }
-    if (eventId === nextId) return pending;
     generation++;
     eventId = nextId;
     rows.clear();
@@ -192,8 +197,10 @@ window.RegistrationQuotaAvailability = (() => {
 
 // Quota configuration does not change registration prices or confirmation rules.
 function initRegistrationQuotas() {
+  const view = getRegistrationView('registration-quotas');
+  const lumoraApiFetch = bindRegistrationViewRequest(view, window.lumoraApiFetch);
   const pane = document.getElementById('registration-quotas');
-  const eventId = Number(getEvent()?.id);
+  let eventId = Number(getEvent()?.id);
   const allowed = () => getRegistrationRole() === 'organizer'
     && getEvent()?.registrationQuota === true && Number(getEvent()?.id) === eventId;
   if (!pane || pane.dataset.initialized || !allowed() || !Number.isSafeInteger(eventId) || eventId <= 0) return;
@@ -315,8 +322,11 @@ function initRegistrationQuotas() {
     empty.classList.toggle('d-none', quotas.length > 0);
   }
 
+  let loadId = 0;
   async function load() {
-    if (loading || !allowed()) return false;
+    if (!allowed() || !view.active()) return false;
+    const scope = view.capture();
+    const requestId = ++loadId;
     loading = true;
     ready = false;
     showError();
@@ -330,6 +340,7 @@ function initRegistrationQuotas() {
         request(`/categories?event_id=${eventId}`),
         request(`/styles?event_id=${eventId}`)
       ]);
+      if (!view.current(scope) || requestId !== loadId) return false;
       if (!results.every(Array.isArray)) throw new Error(text('request_error', 'Unable to complete the request.'));
       [quotas, categories, styles] = results;
       ready = true;
@@ -339,14 +350,15 @@ function initRegistrationQuotas() {
         : !styles.length ? text('no_styles', 'Add event styles before configuring quotas.') : '';
       return true;
     } catch (error) {
+      if (error?.name === 'AbortError') return false;
+      if (!view.current(scope) || requestId !== loadId) return false;
       table.replaceChildren();
       status.textContent = '';
       showError(error.message || text('request_error', 'Unable to complete the request.'));
       retry.classList.remove('d-none');
       return false;
     } finally {
-      loading = false;
-      updateControls();
+      if (requestId === loadId) { loading = false; updateControls(); }
     }
   }
 
@@ -357,11 +369,11 @@ function initRegistrationQuotas() {
     updateControls();
     try {
       await request(`/quotas${id == null ? '' : `/${encodeURIComponent(id)}`}${statusOnly ? '/status' : ''}`, { method, body });
-      window.RegistrationQuotaAvailability.refresh();
       if (!statusOnly) resetForm();
       else if (editingId === Number(id)) statusField.value = body.status;
       if (await load()) status.textContent = text('saved', 'Changes saved.');
     } catch (error) {
+      if (error?.name === 'AbortError') return false;
       status.textContent = '';
       showError(error.message || text('request_error', 'Unable to complete the request.'));
     } finally {
@@ -430,12 +442,9 @@ function initRegistrationQuotas() {
     showError();
   }));
   retry.addEventListener('click', () => { if (!busy) load(); });
-  window.addEventListener('registration:panel-changed', event => {
-    if (event.detail?.key === 'registration-quotas' && !busy && !loading) load();
+  registerRegistrationViewLoader('registration-quotas', () => {
+    eventId = Number(getEvent()?.id);
+    resetForm();
+    return load();
   });
-  window.addEventListener('registration:config-updated', () => {
-    if (registrationNavigationState.activeKey === 'registration-quotas' && !busy && !loading) load();
-  });
-  // Navigation may already have selected this pane from the URL hash.
-  if (registrationNavigationState.activeKey === 'registration-quotas') load();
 }

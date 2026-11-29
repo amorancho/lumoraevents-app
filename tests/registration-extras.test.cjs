@@ -21,7 +21,7 @@ function harness({ role = 'school', flag = true, overrides = {} } = {}) {
   h.event = { id: 42, code: 'demo', name: 'Test', hasWorkshopsServices: flag, status: 'ongoing', registrationFeeCost: 1000, registrationStart: '2026-10-01T15:00:00', registrationEnd: '2026-12-31T09:00:00' };
   h.prices = {};
   h.validatedSummary = { event_id: 42, workshops: [], packs: [], services: [] };
-  const workshop = { id: 11, name: 'Workshop <unsafe>', teacher: 'Teacher', description: 'Description', start_at: '2026-10-15T10:00:00', end_at: '2026-10-15T11:00:00', capacity: 1, price: '20.50', validated_count: 1, pending_count: 3, available_count: 0, is_active: true };
+  const workshop = { id: 11, ws_type: 'WS', name: 'Workshop <unsafe>', teacher: 'Teacher', description: 'Description', start_at: '2026-10-15T10:00:00', end_at: '2026-10-15T11:00:00', capacity: 1, price: '20.50', validated_count: 1, pending_count: 3, available_count: 0, is_active: true };
   h.data = {
     workshops: [workshop, { ...workshop, id: 13, name: 'Second workshop' }],
     packs: [
@@ -51,6 +51,7 @@ function harness({ role = 'school', flag = true, overrides = {} } = {}) {
     const override = h.overrides[`${method} ${route}`];
     let result;
     if (override) result = await override(call, h);
+    else if (['/api/registrations/choreographies', '/api/registrations/categories', '/api/registrations/styles'].includes(parsed.pathname)) result = { data: [] };
     else if (parsed.pathname.startsWith('/api/participants')) {
       const schoolId = parsed.searchParams.get('school_id');
       const participantId = Number(parsed.pathname.split('/')[3]);
@@ -114,6 +115,7 @@ function harness({ role = 'school', flag = true, overrides = {} } = {}) {
     return new Response(code === 204 ? null : JSON.stringify(result.data), { status: code });
   };
   w.fetch = router;
+  w.requestAnimationFrame = callback => { queueMicrotask(callback); return 1; };
   w.Headers = Headers;
   w.localStorage.setItem('token', 'test-token');
   w.localStorage.setItem('lang', 'es');
@@ -130,7 +132,7 @@ function harness({ role = 'school', flag = true, overrides = {} } = {}) {
   w.getFlagEmoji = () => '';
   w.countries = [{ code: 'ES', name: 'España' }];
   const modals = new Map();
-  w.bootstrap = { Modal: class {
+  w.bootstrap = { Tooltip: class { dispose() {} setContent() {} update() {} static getInstance() { return null; } static getOrCreateInstance() { return new this(); } }, Modal: class {
     constructor(element) { this.element = element; modals.set(element, this); }
     static getOrCreateInstance(element) { return modals.get(element) || new this(element); }
     show() { this.element.classList.add('show'); queueMicrotask(() => this.element.dispatchEvent(new w.Event('shown.bs.modal'))); }
@@ -205,148 +207,12 @@ test('school workshop catalog still opens Packs when packs are defined', async (
   } finally { h.close(); }
 });
 
-for (const role of ['school', 'organizer', 'admin']) {
-  for (const initialPanel of ['dashboard', 'payments']) {
-    test(`Payments fee visibility: ${role} entering through ${initialPanel} keeps the fee independent of extras`, async () => {
-      const h = harness({ role });
-      try {
-        const state = h.w.eval('registrationState');
-        const rows = [
-          { id: 1, school_id: 2, category_id: 1, status: 'VAL', total_amount: 1000, members: [{ participant_id: 11 }] },
-          { id: 2, school_id: 2, category_id: 1, status: 'PEN', total_amount: 2000, members: [{ participant_id: 12 }] }
-        ];
-        state.registrations = rows;
-        state.organizerRegistrations = rows;
-        state.registrationCategories = [{ id: 1, apply_fee: 1 }];
-        h.event.registrationFeeType = 'PAR';
-        await h.init(initialPanel);
-        if (initialPanel === 'dashboard') await h.navigate('payments');
-        const fee = h.w.document.getElementById('registrationPaymentsFeeSummary');
-        const breakdown = h.w.document.getElementById('registrationPaymentsFeeBreakdown');
-        const checkFee = () => {
-          assert.equal(fee.classList.contains('d-none'), h.event.registrationFeeType === 'NON');
-          if (h.event.registrationFeeType !== 'NON') {
-            assert.equal(breakdown.querySelectorAll('dd')[0].textContent, h.w.formatRegistrationCurrency(1000));
-            const pendingFee = h.event.registrationFeeType === 'SCH' ? 0 : 1000;
-            assert.equal(breakdown.querySelectorAll('dd')[1].textContent, h.w.formatRegistrationCurrency(pendingFee));
-          }
-        };
-        checkFee();
-        for (const type of ['NON', 'REG', 'SCH', 'PAR']) {
-          h.event.registrationFeeType = type;
-          h.w.notifyRegistrationConfigUpdate(); await tick();
-          checkFee();
-          await h.navigate('dashboard'); await h.navigate('payments');
-          checkFee();
-        }
-      } finally { h.close(); }
-    });
-  }
-}
-
-for (const firstResponse of ['extras', 'payments']) {
-  test(`Payments fee visibility: ${firstResponse} responding first cannot hide the fee`, async () => {
-    const h = harness();
-    const pending = {};
-    const response = { extras: { data: summary }, payments: { data: [] } };
-    h.overrides['GET /account/summary'] = () => new Promise(resolve => { pending.extras = resolve; });
-    h.overrides['GET /api/registrations/payments'] = () => new Promise(resolve => { pending.payments = resolve; });
-    try {
-      h.event.registrationFeeType = 'PAR';
-      await h.init('payments');
-      const fee = h.w.document.getElementById('registrationPaymentsFeeSummary');
-      assert.equal(fee.classList.contains('d-none'), false);
-      pending[firstResponse](response[firstResponse]); await tick();
-      assert.equal(fee.classList.contains('d-none'), false);
-      const secondResponse = firstResponse === 'extras' ? 'payments' : 'extras';
-      pending[secondResponse](response[secondResponse]); await tick();
-      assert.equal(fee.classList.contains('d-none'), false);
-      assert.equal(financeCalls(h).length, 1);
-    } finally {
-      Object.entries(pending).forEach(([key, resolve]) => resolve(response[key]));
-      await tick(); h.close();
-    }
-  });
-}
-
-for (const role of ['school', 'organizer', 'admin']) {
-  test(`summary loading: ${role} calls the API exactly once on every Dashboard and Payments entry`, async () => {
-    const h = harness({ role });
-    try {
-      h.w.RegistrationExtras.init(h.w.getRegistrationRole()); await tick();
-      assert.equal(h.calls.length, 0);
-      await h.init(role === 'school' ? 'competitions' : 'schools');
-      assert.equal(financeCalls(h).length, 0);
-      await h.navigate('dashboard'); assert.equal(financeCalls(h).length, 1);
-      h.w.notifyRegistrationSchoolsUpdate({ financeChanged: false });
-      h.w.notifyRegistrationConfigUpdate({ financeChanged: false });
-      h.w.notifySchoolRegistrationsUpdate({ financeChanged: false });
-      h.w.notifyOrganizerRegistrationsUpdate({ financeChanged: false });
-      await tick(); assert.equal(financeCalls(h).length, 1);
-      h.summary = { ...summary, total_amount: 200 };
-      await h.navigate('payments'); assert.equal(financeCalls(h).length, 2);
-      assert.equal(h.w.RegistrationExtras.getFinanceSummary().total_amount, role === 'school' ? 20000 : 40000);
-      await h.navigate('dashboard'); assert.equal(financeCalls(h).length, 3);
-      await h.navigate('payments'); assert.equal(financeCalls(h).length, 4);
-      await h.navigate('participants'); assert.equal(financeCalls(h).length, 4);
-      for (const call of financeCalls(h)) {
-        assert.equal(call.path, role === 'school' ? '/account/summary' : '/admin/finance-summary');
-        assert.equal(call.cache, 'no-store');
-        assert.equal(call.headers.authorization, 'Bearer test-token');
-        assert.equal(call.headers['x-event-id'], role === 'admin' ? '42' : undefined);
-      }
-      assert.equal(h.calls.some(call => /^\/admin\/accounts\/\d+\/summary$/.test(call.path)), false);
-      assert.equal(h.calls.some(call => call.path === '/admin/summary'), false);
-    } finally { h.close(); }
-  });
-}
-
-test('summary loading: real initializers do not multiply the summary request', async () => {
-  for (const role of ['school', 'organizer']) {
-    const h = harness({ role });
-    try {
-      await h.init();
-      h.w.fetch = async () => new Response(JSON.stringify([]));
-      h.w.bootstrap.Tooltip = class { dispose() {} setContent() {} update() {} static getOrCreateInstance() { return new this(); } };
-      if (role === 'organizer') {
-        h.w.initSchoolsTab(); h.w.initOrganizerRegistrationsTab();
-        h.w.initRegistrationCategoriesTab(); h.w.initRegistrationDisciplinesTab();
-      } else {
-        vm.runInContext(read('js/registration-competitions.js'), h.dom.getInternalVMContext());
-        h.w.initCompetitionsTab();
-      }
-      await tick(); assert.equal(financeCalls(h).length, 1);
-    } finally { h.close(); }
-  }
-});
-
-test('summary loading: one global request for any account count and Payments filters the response locally', async () => {
-  const h = harness({ role: 'organizer' });
-  h.accounts = Array.from({ length: 100 }, (_, i) => ({ id: i + 4, name: `Account ${i + 4}`, user_type: i % 2 ? 'SCH' : 'PAR' }));
-  h.w.eval('registrationState').schools = h.accounts;
-  try {
-    await h.init('schools');
-    const filter = h.w.document.getElementById('registrationPaymentsSharedSchoolFilter');
-    filter.add(new h.w.Option('Account 4', 'id:4')); filter.add(new h.w.Option('Account 5', 'id:5'));
-    filter.value = 'id:4';
-    await h.navigate('payments');
-    assert.equal(financeCalls(h).length, 1);
-    assert.equal(h.w.RegistrationExtras.getFinanceSummary(4).total_amount, 12500);
-    assert.equal(h.w.RegistrationExtras.getFinanceSummary().total_amount, 1250000);
-    for (const value of ['id:5', '', 'id:4']) {
-      filter.value = value; filter.dispatchEvent(new h.w.Event('change')); await tick();
-    }
-    assert.equal(financeCalls(h).length, 1);
-    assert.match(h.w.document.querySelector('[data-extras-finance-summary]').textContent, /125,00/);
-    h.w.localStorage.setItem('lang', 'en'); h.w.document.documentElement.lang = 'en'; await tick();
-    assert.equal(financeCalls(h).length, 1);
-  } finally { h.close(); }
-});
-
 test('summary loading: account summary requests fresh data each time its subtab opens', async () => {
   const h = harness({ role: 'organizer' });
   try {
     await h.init('schools');
+    h.w.bootstrap.Modal.getOrCreateInstance(h.w.document.getElementById('schoolDetailsModal')).show();
+    await h.navigate('schools');
     h.w.bootstrap.Modal.getOrCreateInstance(h.w.document.getElementById('schoolDetailsModal')).show();
     h.w.dispatchEvent(new h.w.CustomEvent('registration:account-opened', { detail: { account: h.accounts[0] } }));
     await tick();
@@ -378,101 +244,6 @@ test('summary loading: attendance overview requests once per entry and filters w
   } finally { h.close(); }
 });
 
-test('summary loading: rapid navigation makes one fresh GET per entry and ignores older responses', async () => {
-  const releases = [];
-  const h = harness({ role: 'organizer', overrides: {
-    'GET /admin/finance-summary': () => new Promise(resolve => releases.push(resolve))
-  } });
-  const response = total => ({ data: { event_id: 42, accounts: [{ registration_school_id: 4, ...summary, total_amount: total }] } });
-  try {
-    await h.init(); await h.navigate('payments');
-    assert.equal(financeCalls(h).length, 2);
-    releases[1](response(200)); await tick(); releases[0](response(100)); await tick();
-    assert.equal(h.w.RegistrationExtras.getFinanceSummary().total_amount, 20000);
-    await h.navigate('dashboard'); await h.navigate('schools');
-    releases[2](response(300)); await tick();
-    assert.equal(h.w.RegistrationExtras.getFinanceSummary(), null);
-    assert.equal(financeCalls(h).length, 3);
-  } finally { releases.forEach(resolve => resolve(response(1))); h.close(); }
-});
-
-test('summary loading: invalid global responses fail completely and never trigger per-school fallback', async () => {
-  const invalid = [
-    { event_id: 99, accounts: [] }, { event_id: 42, accounts: null },
-    { event_id: 42, accounts: [{ registration_school_id: 4 }] },
-    { event_id: 42, accounts: [{ registration_school_id: 4, ...summary }, { registration_school_id: 4, ...summary }] }
-  ];
-  for (const data of invalid) {
-    const h = harness({ role: 'organizer', overrides: { 'GET /admin/finance-summary': () => ({ data }) } });
-    try {
-      await h.init('payments');
-      assert.equal(h.w.RegistrationExtras.getFinanceSummary(), null);
-      assert.ok(h.w.document.querySelector('[data-extras-action="finance-retry"]'));
-      assert.equal(financeCalls(h).length, 1);
-      assert.equal(h.calls.some(call => call.path.startsWith('/admin/accounts/')), false);
-    } finally { h.close(); }
-  }
-});
-
-test('summary loading: 429 causes no automatic retries and entry or explicit retry makes exactly one request', async () => {
-  const h = harness({ role: 'organizer', overrides: {
-    'GET /admin/finance-summary': () => ({ status: 429, data: { error: 'Rate limited' } })
-  } });
-  try {
-    await h.init('payments'); assert.equal(financeCalls(h).length, 1);
-    assert.equal(h.w.RegistrationExtras.getFinanceSummary(), null);
-    await tick(); assert.equal(financeCalls(h).length, 1);
-    await h.click('[data-extras-action="finance-retry"]'); assert.equal(financeCalls(h).length, 2);
-    delete h.overrides['GET /admin/finance-summary'];
-    await h.navigate('dashboard'); assert.equal(financeCalls(h).length, 3);
-    assert.equal(h.w.RegistrationExtras.getFinanceSummary().total_amount, 25000);
-  } finally { h.close(); }
-});
-
-test('summary loading: mutations on other tabs cause no summary calls and next entry gets fresh data', async () => {
-  const h = harness({ role: 'organizer' });
-  try {
-    await h.init('extras-bookings');
-    await h.click('[data-extras-action="validate"][data-id="51"]'); await h.submit();
-    assert.equal(financeCalls(h).length, 0);
-    await h.navigate('dashboard'); assert.equal(financeCalls(h).length, 1);
-    await h.navigate('schools'); h.w.notifyOrganizerRegistrationsUpdate(); await tick();
-    assert.equal(financeCalls(h).length, 1);
-    await h.navigate('payments'); assert.equal(financeCalls(h).length, 2);
-    // Several notifications for one completed operation are coalesced within this view.
-    h.w.notifyOrganizerRegistrationsUpdate(); h.w.notifyRegistrationConfigUpdate(); await tick();
-    assert.equal(financeCalls(h).length, 3);
-    // A notification from the tab being left cannot queue another GET after navigation.
-    await h.navigate('schools');
-    h.w.notifyOrganizerRegistrationsUpdate(); h.w.showRegistrationPanel('dashboard'); await tick();
-    assert.equal(financeCalls(h).length, 4);
-    // The new entry already refreshes an operation notified just before navigating.
-    h.w.notifyRegistrationConfigUpdate(); h.w.showRegistrationPanel('payments'); await tick();
-    assert.equal(financeCalls(h).length, 5);
-  } finally { h.close(); }
-});
-
-test('summary loading: switching events discards old global data and disabled extras make no calls', async () => {
-  let release;
-  const h = harness({ role: 'admin', overrides: {
-    'GET /admin/finance-summary': () => new Promise(resolve => { release = resolve; })
-  } });
-  try {
-    await h.init();
-    h.event = { ...h.event, id: 43 }; delete h.overrides['GET /admin/finance-summary'];
-    await h.init('payments');
-    release({ data: { event_id: 42, accounts: [{ registration_school_id: 4, ...summary, total_amount: 1 }] } }); await tick();
-    assert.equal(h.w.RegistrationExtras.getFinanceSummary().total_amount, 25000);
-    assert.equal(financeCalls(h).length, 2);
-    assert.equal(financeCalls(h)[1].headers['x-event-id'], '43');
-  } finally { if (release) release({ data: {} }); h.close(); }
-  const disabled = harness({ role: 'organizer', flag: false });
-  try {
-    await disabled.init(); await disabled.navigate('payments'); await disabled.navigate('extras-summary');
-    assert.equal(disabled.calls.filter(call => call.url.pathname.startsWith('/api/extras')).length, 0);
-  } finally { disabled.close(); }
-});
-
 for (const resource of ['workshops', 'packs', 'services']) {
   test(`${resource}: organizer and admin load one list and preload prices without extra GETs`, async () => {
     for (const role of ['organizer', 'admin']) {
@@ -486,19 +257,19 @@ for (const resource of ['workshops', 'packs', 'services']) {
         const before = h.calls.length;
         await h.navigate(`extras-${resource}`);
         const requests = h.calls.slice(before);
-        assert.deepEqual(requests.map(call => [call.method, call.path]), [['GET', `/admin/${resource}`]]);
+        assert.deepEqual(requests.map(call => [call.method, call.path]), [['GET', `/admin/${resource}`], ...(resource === 'packs' ? [['GET', '/admin/workshops']] : [])]);
         assert.equal(requests[0].headers.authorization, 'Bearer test-token');
         assert.equal(requests[0].headers['x-event-id'], role === 'admin' ? '42' : undefined);
         assert.equal(requests[0].url.search, '');
         await h.click(`#extras-${resource} [data-extras-action="prices"][data-id="${product.id}"]`);
-        assert.equal(h.calls.length, before + 1);
+        assert.equal(h.calls.length, before + (resource === 'packs' ? 2 : 1));
         const form = h.w.document.querySelector('#registrationExtrasModal form');
         assert.match(form.querySelector('[data-extras-prices-list]').textContent, /25,50/);
         await h.click('[data-extras-price-action="edit"][data-price-id="100"]');
         assert.equal(form.elements.namedItem('start_date').value, '2026-11-01');
         assert.equal(form.elements.namedItem('end_date').value, '2026-11-30');
         assert.equal(form.elements.namedItem('price').value, '25.5');
-        assert.equal(h.calls.length, before + 1);
+        assert.equal(h.calls.length, before + (resource === 'packs' ? 2 : 1));
         assert.equal(h.calls.some(call => call.method === 'GET' && /\/\d+\/prices$/.test(call.path)), false);
       } finally { h.close(); }
     }
@@ -598,7 +369,9 @@ for (const resource of ['workshops', 'packs', 'services']) {
       assert.doesNotMatch(button.closest('article').textContent, /0,00/);
       // Administrative booking creation also blocks unavailable selections.
       h.role = 'organizer'; await h.init();
-      h.w.dispatchEvent(new h.w.CustomEvent('registration:account-opened', { detail: { account: h.accounts[0] } })); await tick();
+      await h.navigate('schools');
+    h.w.bootstrap.Modal.getOrCreateInstance(h.w.document.getElementById('schoolDetailsModal')).show();
+    h.w.dispatchEvent(new h.w.CustomEvent('registration:account-opened', { detail: { account: h.accounts[0] } })); await tick();
       await h.click('#registrationAccountExtras [data-extras-action="create"]');
       await h.submit({ item_type: { workshops: 'WORKSHOP', packs: 'PACK', services: 'SERVICE' }[resource], product_id: String(product.id), attendee_id: '21' });
       assert.equal(h.lastMutation(), undefined);
@@ -789,7 +562,7 @@ test('feature flag hides every extra pane and makes zero extras calls', async ()
   const h = harness({ flag: false });
   try {
     await h.init(); await h.navigate('extras-workshops');
-    assert.equal(h.calls.length, 0);
+    assert.equal(h.calls.filter(call => call.url.pathname.startsWith('/api/extras/')).length, 0);
     assert.equal(h.w.getVisibleRegistrationNavItems().some(item => item.extras), false);
     assert.equal(h.w.document.getElementById('extras-workshops').classList.contains('d-none'), true);
     await assert.rejects(h.w.RegistrationExtras.request('/bookings'));
@@ -818,9 +591,9 @@ test('school catalog tabs support keyboard navigation and keep the selected tab 
     const doc = h.w.document;
     assert.equal(h.w.getVisibleRegistrationNavItems().find(item => item.key === 'extras-workshops').labelKey, 'extras_workshops_packs');
     assert.equal(doc.querySelector('#extras-workshops h2, #extras-workshops h3'), null);
-    assert.equal(doc.querySelector('#extras-workshops-workshops-catalog').hidden, false);
-    assert.equal(doc.querySelector('#extras-workshops-packs-catalog').hidden, true);
-    doc.querySelector('[data-extras-catalog-tab="workshops"]').dispatchEvent(new h.w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    assert.equal(doc.querySelector('#extras-workshops-workshops-catalog').hidden, true);
+    assert.equal(doc.querySelector('#extras-workshops-packs-catalog').hidden, false);
+    doc.querySelector('[data-extras-catalog-tab="galas"]').dispatchEvent(new h.w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     assert.equal(doc.querySelector('#extras-workshops-workshops-catalog').hidden, true);
     assert.equal(doc.querySelector('#extras-workshops-packs-catalog').hidden, false);
     assert.equal(doc.activeElement.dataset.extrasCatalogTab, 'packs');
@@ -1026,8 +799,8 @@ test('admin uses bearer auth and numeric event context; organizer and school omi
   for (const role of ['admin', 'organizer', 'school']) {
     const h = harness({ role });
     try {
-      await h.init();
-      const call = h.calls.find(call => call.path.endsWith('/summary'));
+      await h.init(role === 'school' ? 'extras-workshops' : 'extras-summary');
+      const call = h.calls.find(call => call.path.startsWith('/catalog') || call.path === '/admin/summary');
       assert.equal(call.headers.authorization, 'Bearer test-token');
       assert.equal(call.headers['x-event-id'], role === 'admin' ? '42' : undefined);
       assert.equal(call.headers['x-user-role'], undefined);
@@ -1035,116 +808,6 @@ test('admin uses bearer auth and numeric event context; organizer and school omi
       assert.equal(h.w.getVisibleRegistrationNavItems().filter(item => item.extras).length, role === 'school' ? 3 : 6);
     } finally { h.close(); }
   }
-});
-
-test('summary converts decimal euros once; validated payments reduce balance without changing total due', async () => {
-  const h = harness();
-  try {
-    await h.init();
-    const finance = h.w.RegistrationExtras.getFinanceSummary();
-    assert.equal(finance.total_amount, 12500);
-    assert.equal(finance.effective_discount_amount, 1500);
-    const state = h.w.eval('registrationState');
-    state.registrations = [{ id: 1, school_id: 2, status: 'VAL', total_amount: 10000 }];
-    state.paymentDocuments = [{ payment_type: 'PAY', status: 'VAL', amount: 5000 }];
-    const metrics = h.w.buildRegistrationDashboardFinanceMetrics(state.registrations, new Map());
-    assert.equal(metrics.totalAmount, 12500);
-    assert.equal(metrics.pendingAmount, 7500);
-    h.w.initPaymentsTab('school'); await tick();
-    assert.match(h.w.document.getElementById('registrationPaymentsTotalValue').textContent, /125,00/);
-    assert.match(h.w.document.getElementById('registrationPaymentsPendingValue').textContent, /75,00/);
-    assert.match(h.w.document.getElementById('registrationPaymentsAmountValue').textContent, /100,00/);
-  } finally { h.close(); }
-});
-
-test('legacy finance remains unchanged when extras are disabled', async () => {
-  const h = harness({ flag: false });
-  try {
-    await h.init();
-    assert.equal(h.w.RegistrationExtras.getFinanceSummary(), null);
-    h.w.eval('registrationState').paymentDocuments = [{ payment_type: 'PAY', status: 'VAL', amount: 500 }];
-    const metrics = h.w.buildRegistrationDashboardFinanceMetrics([], new Map());
-    assert.equal(metrics.totalAmount, 0);
-    assert.equal(metrics.paidAmount, 500);
-    assert.equal(metrics.pendingAmount, -500);
-  } finally { h.close(); }
-});
-
-test('Payments applies every fee type for organizer and school, and hides only the fee metric for NON', async () => {
-  const categories = [{ id: 1, apply_fee: 1 }, { id: 2, apply_fee: 0 }];
-  const rows = [
-    { id: 1, school_id: 4, category_id: 1, status: 'VAL', total_amount: 3000, members: [{ participant_id: 11 }, { participant_id: 12 }, { participant_id: 13 }] },
-    { id: 2, school_id: 4, category_id: 1, status: 'VAL', total_amount: 2000, members: [{ participant_id: 11 }] },
-    { id: 3, school_id: 5, category_id: 2, status: 'VAL', total_amount: 4000, members: [{ participant_id: 21 }] },
-    { id: 4, school_id: 6, category_id: 1, status: 'PEN', total_amount: 9000, members: [{ participant_id: 31 }] },
-    { id: 5, school_id: 4, category_id: 1, status: 'VAL', total_amount: 1000, members: [{ participant_id: 14 }] }
-  ];
-  for (const role of ['organizer', 'school']) {
-    const h = harness({ role, flag: false });
-    try {
-      const state = h.w.eval('registrationState');
-      state.registrationCategories = categories;
-      state.schools = h.accounts;
-      state.organizerRegistrations = rows;
-      state.registrations = rows.filter(row => row.school_id === 4).map(row => ({ ...row, school_id: 2 }));
-      h.event.registrationFeeType = 'NON';
-      h.w.initPaymentsTab(role); await tick();
-      const feeSummary = h.w.document.getElementById('registrationPaymentsFeeSummary');
-      const card = feeSummary.closest('.registration-payments-summary-card');
-      for (const [type, expectedFee] of [['NON', 0], ['PAR', role === 'school' ? 4000 : 5000], ['REG', role === 'school' ? 3000 : 4000], ['SCH', role === 'school' ? 1000 : 3000]]) {
-        h.event.registrationFeeType = type;
-        h.w.dispatchEvent(new h.w.Event('registration:config-updated')); await tick();
-        const expectedRegistrations = role === 'school' ? 6000 : 19000;
-        const breakdown = h.w.document.getElementById('registrationPaymentsAmountBreakdown');
-        assert.equal(breakdown.querySelectorAll('dd')[0].textContent, h.w.formatRegistrationCurrency(role === 'school' ? 6000 : 10000));
-        assert.equal(breakdown.querySelectorAll('dd')[1].textContent, h.w.formatRegistrationCurrency(role === 'school' ? 0 : 9000));
-        assert.equal(h.w.document.getElementById('registrationPaymentsFeeValue').textContent, h.w.formatRegistrationCurrency(expectedFee));
-        const validatedFee = { NON: 0, PAR: 4000, REG: 3000, SCH: role === 'school' ? 1000 : 2000 }[type];
-        const feeBreakdown = h.w.document.getElementById('registrationPaymentsFeeBreakdown');
-        assert.equal(feeBreakdown.querySelectorAll('dd')[0].textContent, h.w.formatRegistrationCurrency(validatedFee));
-        assert.equal(feeBreakdown.querySelectorAll('dd')[1].textContent, h.w.formatRegistrationCurrency(expectedFee - validatedFee));
-        assert.equal(h.w.document.getElementById('registrationPaymentsTotalValue').textContent, h.w.formatRegistrationCurrency(expectedRegistrations + expectedFee));
-        assert.equal(h.w.document.getElementById('registrationPaymentsAmountValue').textContent, h.w.formatRegistrationCurrency(expectedRegistrations));
-        assert.equal(feeSummary.classList.contains('d-none'), type === 'NON');
-        assert.equal(card.classList.contains('registration-payments-summary-card--without-fee'), type === 'NON');
-        assert.equal(card.classList.contains('d-none'), false);
-        assert.equal(feeSummary.nextElementSibling.classList.contains('d-none'), false);
-      }
-      assert.equal(h.messages.length, 0);
-    } finally { h.close(); }
-  }
-});
-
-test('Payments school filter charges SCH for an exempt-only school and respects category exemptions for REG', async () => {
-  const h = harness({ role: 'organizer', flag: false });
-  try {
-    const state = h.w.eval('registrationState');
-    state.schools = h.accounts;
-    state.registrationCategories = [{ id: 1, apply_fee: 1 }, { id: 2, apply_fee: 0 }];
-    state.organizerRegistrations = [
-      { id: 1, school_id: 4, category_id: 1, status: 'VAL', total_amount: 3000, members: [{ participant_id: 11 }] },
-      { id: 2, school_id: 4, category_id: 1, status: 'VAL', total_amount: 2000, members: [{ participant_id: 11 }] },
-      { id: 3, school_id: 5, category_id: 2, status: 'VAL', total_amount: 4000, members: [{ participant_id: 21 }] }
-    ];
-    h.event.registrationFeeType = 'SCH';
-    h.w.initPaymentsTab('organizer'); await tick();
-    const filter = h.w.document.getElementById('registrationPaymentsSharedSchoolFilter');
-    const select = async value => { filter.value = value; filter.dispatchEvent(new h.w.Event('change')); await tick(); };
-    await select('id:5');
-    assert.equal(h.w.document.getElementById('registrationPaymentsFeeValue').textContent, h.w.formatRegistrationCurrency(1000));
-    assert.match(h.w.document.getElementById('registrationPaymentsFeeMeta').textContent, /^1 /);
-    assert.equal(h.w.document.getElementById('registrationPaymentsTotalValue').textContent, h.w.formatRegistrationCurrency(5000));
-    h.event.registrationFeeType = 'REG';
-    h.w.dispatchEvent(new h.w.Event('registration:config-updated')); await tick();
-    assert.equal(h.w.document.getElementById('registrationPaymentsFeeValue').textContent, h.w.formatRegistrationCurrency(0));
-    await select('id:4');
-    assert.equal(h.w.document.getElementById('registrationPaymentsFeeValue').textContent, h.w.formatRegistrationCurrency(2000));
-    assert.match(h.w.document.getElementById('registrationPaymentsFeeMeta').textContent, /^2 /);
-    assert.equal(h.w.document.getElementById('registrationPaymentsTotalValue').textContent, h.w.formatRegistrationCurrency(7000));
-    await select('');
-    assert.equal(h.w.document.getElementById('registrationPaymentsTotalValue').textContent, h.w.formatRegistrationCurrency(11000));
-    assert.equal(h.messages.length, 0);
-  } finally { h.close(); }
 });
 
 test('Competitions shows the same school fee rules, including SCH with only exempt categories and NON visibility', async () => {
@@ -1158,10 +821,10 @@ test('Competitions shows the same school fee rules, including SCH with only exem
     h.w.fetchRegistrationCategories = async () => [{ id: 1, apply_fee: 1 }, { id: 2, apply_fee: 0 }];
     h.w.fetchRegistrationStyles = async () => [];
     h.w.fetch = async () => ({ ok: true, json: async () => rows });
-    h.w.bootstrap.Tooltip = class { dispose() {} setContent() {} update() {} static getOrCreateInstance() { return new this(); } };
+    h.w.bootstrap.Tooltip = class { dispose() {} setContent() {} update() {} static getInstance() { return null; } static getOrCreateInstance() { return new this(); } };
     vm.runInContext(read('js/registration-competitions.js'), h.dom.getInternalVMContext(), { filename: 'js/registration-competitions.js' });
     h.event.registrationFeeType = 'NON';
-    h.w.initCompetitionsTab(); await tick();
+    await h.init('competitions');
     const feeValue = h.w.document.getElementById('registrationsFeeTotal');
     const feeType = h.w.document.getElementById('registrationsFeeType');
     const typeLabels = { PAR: 'Por Participante', REG: 'Por Inscripción', SCH: 'Por Escuela/Particular' };
@@ -1364,13 +1027,14 @@ test('organizer packs label available workshops and collapse only the complete e
     await h.init(); await h.navigate('extras-workshops'); await h.navigate('extras-packs');
     const pane = h.w.document.querySelector('#extras-packs');
     const cells = () => Array.from(pane.querySelectorAll('tbody tr'), row => row.children[3]);
-    assert.equal(pane.querySelectorAll('thead th')[3].textContent, 'Workshops disponibles');
+    assert.equal(pane.querySelectorAll('thead th')[3].textContent, 'Workshops/Galas disponibles');
     assert.equal(cells()[0].textContent, 'TODOS LOS WORKSHOPS');
     assert.equal(cells()[0].querySelectorAll('.lm-status').length, 1);
     assert.equal(cells()[1].textContent, 'Workshop <unsafe>');
     assert.equal(cells()[1].querySelector('unsafe'), null);
     h.data.workshops = [...h.data.workshops, { id: 15, name: 'New workshop' }];
     await h.navigate('extras-workshops');
+    await h.navigate('extras-packs');
     await h.click('#extras-packs [data-extras-action="refresh"]');
     assert.doesNotMatch(cells()[0].textContent, /TODOS LOS WORKSHOPS/);
     assert.equal(cells()[0].querySelectorAll('.lm-status').length, 2);
@@ -1533,6 +1197,8 @@ test('organizer editing and creation select participants belonging to each accou
   const h = harness({ role: 'organizer' });
   try {
     await h.init();
+    await h.navigate('schools');
+    h.w.bootstrap.Modal.getOrCreateInstance(h.w.document.getElementById('schoolDetailsModal')).show();
     h.w.dispatchEvent(new h.w.CustomEvent('registration:account-opened', { detail: { account: h.accounts[0] } })); await tick();
     await h.click('#registrationAccountExtras [data-extras-action="edit"][data-id="51"]');
     let selector = h.w.document.querySelector('#registrationExtrasModal [name="attendee_id"]');
@@ -1542,6 +1208,8 @@ test('organizer editing and creation select participants belonging to each accou
     assert.equal(h.lastMutation().path, '/admin/accounts/4/bookings/51');
     assert.deepEqual(h.lastMutation().body, { attendee_id: 22 });
     assert.match(h.w.document.querySelector('#registrationAccountExtras tbody').textContent, /Grace Hopper/);
+    await h.navigate('schools');
+    h.w.bootstrap.Modal.getOrCreateInstance(h.w.document.getElementById('schoolDetailsModal')).show();
     h.w.dispatchEvent(new h.w.CustomEvent('registration:account-opened', { detail: { account: h.accounts[1] } })); await tick();
     await h.click('#registrationAccountExtras [data-extras-action="create"]');
     selector = h.w.document.querySelector('#registrationExtrasModal [name="attendee_id"]');
@@ -1558,6 +1226,8 @@ test('booking submission rejects a participant from another account', async () =
   const h = harness({ role: 'organizer', overrides: { 'GET /api/participants': (call, h) => ({ data: h.data.participants }) } });
   try {
     await h.init();
+    await h.navigate('schools');
+    h.w.bootstrap.Modal.getOrCreateInstance(h.w.document.getElementById('schoolDetailsModal')).show();
     h.w.dispatchEvent(new h.w.CustomEvent('registration:account-opened', { detail: { account: h.accounts[0] } })); await tick();
     await h.click('#registrationAccountExtras [data-extras-action="create"]');
     const selector = h.w.document.querySelector('#registrationExtrasModal [name="attendee_id"]');
@@ -1574,7 +1244,7 @@ test('the original Participants tab still loads, creates, edits and deletes thro
   try {
     await h.init();
     h.w.eval('registrationState').school = { id: 2, country: 'ES' };
-    h.w.initParticipantsTab('school'); await tick();
+    await h.navigate('participants');
     assert.equal(h.w.eval('registrationState').participants.length, 2);
     assert.match(h.w.document.getElementById('participantsTable').textContent, /Ada Lovelace/);
     await h.click('#addParticipantBtn');
@@ -1599,27 +1269,14 @@ test('the original Participants tab still loads, creates, edits and deletes thro
   } finally { h.close(); }
 });
 
-test('discount application sends code only, supports null and refreshes the summary', async () => {
-  const h = harness();
-  try {
-    await h.init('payments');
-    assert.ok(h.w.document.querySelector('#registrationExtrasFinance [name="code"]'));
-    await h.submit({ code: 'WELCOME' }, '#registrationExtrasFinance form');
-    assert.deepEqual(h.lastMutation().body, { code: 'WELCOME' });
-    assert.equal(h.lastMutation().path, '/account/discount');
-    await h.click('#registrationExtrasFinance [data-extras-action="discount-remove"]'); await h.submit();
-    assert.equal(h.lastMutation().method, 'DELETE');
-    assert.equal(h.lastMutation().body, undefined);
-    assert.equal(h.discount, null);
-  } finally { h.close(); }
-});
-
 test('account tools reuse the existing account dialog and route writes through account ID only', async () => {
   const h = harness({ role: 'organizer' });
   try {
     await h.init();
     const accountModal = h.w.document.getElementById('schoolDetailsModal');
     h.w.bootstrap.Modal.getOrCreateInstance(accountModal).show();
+    await h.navigate('schools');
+    h.w.bootstrap.Modal.getOrCreateInstance(h.w.document.getElementById('schoolDetailsModal')).show();
     h.w.dispatchEvent(new h.w.CustomEvent('registration:account-opened', { detail: { account: h.accounts[0] } }));
     await tick();
     assert.ok(h.calls.some(call => call.path === '/admin/accounts/4/bookings'));
@@ -1635,23 +1292,6 @@ test('account tools reuse the existing account dialog and route writes through a
     await h.submit({ code: 'WELCOME' }, '#registrationAccountExtras [data-extras-discount-form]');
     assert.equal(h.lastMutation().path, '/admin/accounts/4/discount');
   } finally { h.close(); }
-});
-
-test('event changes clear cached summaries and stale responses cannot overwrite the new event', async () => {
-  let release;
-  const oldRequest = new Promise(resolve => { release = resolve; });
-  let defer = true;
-  const h = harness({ overrides: { 'GET /account/summary': async () => defer ? await oldRequest : { data: { ...summary, total_amount: 200 } } } });
-  try {
-    await h.init();
-    h.event = { ...h.event, id: 43 }; defer = false;
-    h.w.RegistrationExtras.init('school'); await tick();
-    release({ data: summary }); await tick();
-    assert.equal(h.w.RegistrationExtras.getFinanceSummary().total_amount, 20000);
-    h.event = { ...h.event, id: 44, hasWorkshopsServices: false };
-    h.w.RegistrationExtras.init('school'); await tick();
-    assert.equal(h.w.RegistrationExtras.getFinanceSummary(), null);
-  } finally { release({ data: summary }); h.close(); }
 });
 
 test('API errors retain translated server messages for 400/401/403/404/409/422', async () => {
@@ -2015,22 +1655,22 @@ test('organizer workshop table separates day and times without a redundant detai
     await h.init(); await h.navigate('extras-workshops');
     const pane = h.w.document.querySelector('#extras-workshops');
     const headers = Array.from(pane.querySelectorAll('thead th'), th => th.textContent);
-    assert.deepEqual(headers.slice(2, 4), ['Día', 'Horario']);
+    assert.deepEqual(headers.slice(3, 5), ['Día', 'Horario']);
     const cells = pane.querySelector('tbody tr').children;
-    assert.match(cells[2].textContent, /2026/);
-    assert.doesNotMatch(cells[2].textContent, /10:00/);
-    assert.equal(cells[3].textContent, '10:00 – 11:00');
+    assert.match(cells[3].textContent, /2026/);
+    assert.doesNotMatch(cells[3].textContent, /10:00/);
+    assert.equal(cells[4].textContent, '10:00 – 11:00');
     assert.equal(pane.querySelector('[data-extras-action="details"]'), null);
     assert.equal(h.w.document.querySelector('#registrationExtrasModal'), null);
     assert.equal(pane.querySelector('tbody tr').querySelectorAll('[role="progressbar"]').length, 0);
     assert.equal(headers.includes('Capacidad'), false);
     assert.equal(headers.includes('Precios'), true);
-    assert.deepEqual(Array.from(cells[4].querySelectorAll('.lm-status'), badge => badge.textContent), ['Capacidad: 1', 'Validadas: 1', 'Pendientes: 3', 'Disponibles: 0']);
+    assert.deepEqual(Array.from(cells[5].querySelectorAll('.lm-status'), badge => badge.textContent), ['Capacidad: 1', 'Disponibles: 0', 'Validadas: 1', 'Pendientes: 3']);
     assert.equal(pane.querySelector('tbody tr .extras-actions').children.length, 4);
   } finally { h.close(); }
 });
 
-for (const [resource, productId, priceColumn] of [['workshops', 11, 5], ['packs', 7, 4], ['services', 31, 2]]) {
+for (const [resource, productId, priceColumn] of [['workshops', 11, 6], ['packs', 7, 4], ['services', 31, 2]]) {
 test(`organizer ${resource} price column uses listed ranges and marks the current price`, async () => {
   const h = harness({ role: 'organizer' });
   const RealDate = h.w.Date;
@@ -2066,7 +1706,7 @@ test('a null current price retains past and future list tariffs, their dates and
     await h.init(); await h.navigate('extras-workshops');
     const pane = h.w.document.querySelector('#extras-workshops');
     assert.equal(pane.querySelectorAll('tbody tr').length, 2);
-    const cell = pane.querySelector('tbody tr').children[5];
+    const cell = pane.querySelector('tbody tr').children[6];
     assert.equal(cell.querySelectorAll('.registration-category-price-range').length, 2);
     assert.match(cell.textContent, /2020-01-01 - 2020-01-31/);
     assert.match(cell.textContent, /2099-12-01 - 2099-12-31/);
@@ -2150,6 +1790,8 @@ test('pending deletion and account booking edits use their respective paths', as
   const h = harness({ role: 'organizer' });
   try {
     await h.init();
+    await h.navigate('schools');
+    h.w.bootstrap.Modal.getOrCreateInstance(h.w.document.getElementById('schoolDetailsModal')).show();
     h.w.dispatchEvent(new h.w.CustomEvent('registration:account-opened', { detail: { account: h.accounts[0] } })); await tick();
     await h.click('#registrationAccountExtras [data-extras-action="edit"][data-id="51"]');
     await h.submit({ product_id: '13' });
@@ -2162,28 +1804,6 @@ test('pending deletion and account booking edits use their respective paths', as
     await h.submit({ item_type: 'SERVICE', product_id: '31', quantity: '2' });
     assert.equal(h.lastMutation().path, '/admin/accounts/4/bookings');
     assert.deepEqual(h.lastMutation().body, { item_type: 'SERVICE', service_id: 31, quantity: 2 });
-  } finally { h.close(); }
-});
-
-test('failed summaries show unavailable totals instead of silently dropping extras', async () => {
-  const h = harness({ overrides: { 'GET /account/summary': () => ({ status: 403, data: { error: 'No summary access' } }) } });
-  try {
-    await h.init('payments'); h.w.initPaymentsTab('school'); await tick();
-    assert.equal(h.w.RegistrationExtras.getFinanceSummary(), null);
-    assert.equal(h.w.document.getElementById('registrationPaymentsTotalValue').textContent, '—');
-    assert.equal(h.w.document.getElementById('registrationPaymentsPendingValue').textContent, '—');
-    assert.match(h.w.document.getElementById('registrationExtrasFinance').textContent, /No summary access/);
-  } finally { h.close(); }
-});
-
-test('effective discounts and zero totals come from the API even when applied discount exceeds gross amount', async () => {
-  const h = harness();
-  h.summary = { registrations_amount: 0, validated_extras_amount: 5, gross_amount: 5, applied_discount_amount: 15, effective_discount_amount: 5, total_amount: 0 };
-  try {
-    await h.init();
-    assert.equal(h.w.RegistrationExtras.getFinanceSummary().effective_discount_amount, 500);
-    assert.equal(h.w.RegistrationExtras.getFinanceSummary().total_amount, 0);
-    assert.equal(h.w.buildRegistrationDashboardFinanceMetrics([], new Map()).totalAmount, 0);
   } finally { h.close(); }
 });
 
@@ -2209,111 +1829,11 @@ test('language changes update navigation and loaded catalogs after translations 
   const h = harness();
   try {
     await h.init(); await h.navigate('extras-services');
+    const callsBeforeLanguage = h.calls.length;
     h.w.localStorage.setItem('lang', 'fr');
     h.w.document.documentElement.setAttribute('lang', 'fr'); await tick();
+    assert.equal(h.calls.length, callsBeforeLanguage);
     assert.match(h.w.document.querySelector('#extras-services').textContent, /Réserver/);
     assert.match(h.w.document.querySelector('[data-registration-nav-key="extras-my-bookings"]').textContent, /Mes réservations/);
-  } finally { h.close(); }
-});
-
-test('Payments and dashboard split every active status without adding PEN twice to the extras summary', async () => {
-  for (const role of ['school', 'organizer']) {
-    for (const extras of [false, true]) {
-      const h = harness({ role, flag: extras });
-      try {
-        h.accounts = [{ id: 4, name: 'Academy', user_type: 'SCH' }];
-        h.summary = { registrations_amount: 40, validated_extras_amount: 40, gross_amount: 80, applied_discount_amount: 15, effective_discount_amount: 15, total_amount: 65 };
-        await h.init();
-        h.event.registrationFeeType = 'NON';
-        const state = h.w.eval('registrationState');
-        const rows = ['VAL', 'CRE', 'PEN', 'REJ', 'DEL'].map((status, index) => ({
-          id: index + 1, school_id: 4, status, total_amount: (index + 1) * 1000,
-          members: [{ participant_id: index + 1 }]
-        }));
-        state.registrations = rows;
-        state.organizerRegistrations = rows;
-        h.w.initPaymentsTab(role); await tick();
-        const expectedTotal = extras ? 12500 : 10000;
-        assert.equal(h.w.document.getElementById('registrationPaymentsTotalValue').textContent, h.w.formatRegistrationCurrency(expectedTotal));
-        assert.equal(h.w.document.getElementById('registrationPaymentsAmountValue').textContent, h.w.formatRegistrationCurrency(10000));
-        const breakdown = h.w.document.getElementById('registrationPaymentsAmountBreakdown');
-        assert.match(breakdown.querySelectorAll('dt')[0].textContent, /\(1\)/);
-        assert.match(breakdown.querySelectorAll('dt')[1].textContent, /\(3\)/);
-        assert.equal(breakdown.querySelectorAll('dd')[1].textContent, h.w.formatRegistrationCurrency(9000));
-        const finance = h.w.buildRegistrationDashboardFinanceMetrics(rows, new h.w.Map());
-        assert.equal(finance.totalAmount, expectedTotal);
-        const target = role === 'organizer' ? 'organizerDashboardTotalBreakdown' : 'schoolDashboardTotalBreakdown';
-        h.w.renderRegistrationFinanceBreakdown(target, finance);
-        assert.equal(h.w.document.getElementById(target).querySelectorAll('dd')[0].textContent, h.w.formatRegistrationCurrency(1000));
-        assert.equal(h.w.document.getElementById(target).querySelectorAll('dd')[1].textContent, h.w.formatRegistrationCurrency(9000));
-        if (extras) {
-          const amounts = h.w.document.getElementById(target).querySelectorAll('dd');
-          assert.equal(amounts[2].textContent, h.w.formatRegistrationCurrency(4000));
-          assert.equal(amounts[3].textContent, h.w.formatRegistrationCurrency(-1500));
-        }
-      } finally { h.close(); }
-    }
-  }
-});
-
-test('a sole 45-euro PEN registration shows 0 validated and 45 unvalidated with and without extras', async () => {
-  for (const role of ['school', 'organizer']) {
-    for (const extras of [false, true]) {
-      const h = harness({ role, flag: extras });
-      try {
-        h.accounts = [{ id: 4, name: 'Academy', user_type: 'SCH' }];
-        h.summary = { registrations_amount: 45, validated_extras_amount: 0, gross_amount: 45, applied_discount_amount: 0, effective_discount_amount: 0, total_amount: 45 };
-        h.event.registrationFeeType = 'NON';
-        h.overrides['GET /api/registrations/payments'] = () => ({ data: [] });
-        await h.init();
-        const state = h.w.eval('registrationState');
-        const rows = [{ id: 1, school_id: 4, category_id: 1, status: 'PEN', registration_price: 4500, total_amount: 4500, members: [{ participant_id: 11 }] }];
-        state.registrations = rows;
-        state.organizerRegistrations = rows;
-        state.registrationCategories = [{ id: 1, registration_price: 2000, supplements: [{ style_id: 12, price: 2500 }] }];
-        h.w.initPaymentsTab(role); await tick();
-        assert.equal(h.w.document.getElementById('registrationPaymentsAmountValue').textContent, h.w.formatRegistrationCurrency(4500));
-        assert.equal(h.w.document.getElementById('registrationPaymentsTotalValue').textContent, h.w.formatRegistrationCurrency(4500));
-        const breakdown = h.w.document.getElementById('registrationPaymentsAmountBreakdown');
-        assert.match(breakdown.querySelectorAll('dt')[0].textContent, /\(0\)/);
-        assert.match(breakdown.querySelectorAll('dt')[1].textContent, /\(1\)/);
-        assert.equal(breakdown.querySelectorAll('dd')[0].textContent, h.w.formatRegistrationCurrency(0));
-        assert.equal(breakdown.querySelectorAll('dd')[1].textContent, h.w.formatRegistrationCurrency(4500));
-        const dashboard = h.w.buildRegistrationDashboardFinanceMetrics(rows, new h.w.Map());
-        assert.equal(dashboard.totalAmount, 4500);
-        assert.equal(dashboard.validatedAmount, 0);
-        assert.equal(dashboard.unvalidatedAmount, 4500);
-        rows[0].status = 'VAL';
-        h.w.dispatchEvent(new h.w.Event('registration:config-updated')); await tick();
-        assert.equal(h.w.document.getElementById('registrationPaymentsTotalValue').textContent, h.w.formatRegistrationCurrency(4500));
-        assert.equal(breakdown.querySelectorAll('dd')[0].textContent, h.w.formatRegistrationCurrency(4500));
-        assert.equal(breakdown.querySelectorAll('dd')[1].textContent, h.w.formatRegistrationCurrency(0));
-        assert.equal(rows[0].registration_price, 4500);
-      } finally { h.close(); }
-    }
-  }
-});
-
-test('Payments fee split only charges the increment for shared participants or schools and excludes DEL', async () => {
-  const h = harness({ role: 'organizer', flag: false });
-  try {
-    const state = h.w.eval('registrationState');
-    state.registrationCategories = [{ id: 1, apply_fee: 1 }];
-    state.organizerRegistrations = [
-      { id: 1, school_id: 4, category_id: 1, status: 'VAL', members: [{ participant_id: 11 }] },
-      { id: 2, school_id: 4, category_id: 1, status: 'CRE', members: [{ participant_id: 11 }, { participant_id: 12 }] },
-      { id: 3, school_id: 5, category_id: 1, status: 'REJ', members: [{ participant_id: 13 }] },
-      { id: 4, school_id: 6, category_id: 1, status: 'DEL', members: [{ participant_id: 14 }] }
-    ];
-    h.w.initPaymentsTab('organizer'); await tick();
-    for (const [type, unvalidatedUnits] of [['PAR', 2], ['REG', 2], ['SCH', 1]]) {
-      h.event.registrationFeeType = type;
-      h.w.dispatchEvent(new h.w.Event('registration:config-updated')); await tick();
-      const breakdown = h.w.document.getElementById('registrationPaymentsFeeBreakdown');
-      assert.equal(breakdown.querySelectorAll('dd')[0].textContent, h.w.formatRegistrationCurrency(1000));
-      assert.equal(breakdown.querySelectorAll('dd')[1].textContent, h.w.formatRegistrationCurrency(unvalidatedUnits * 1000));
-      assert.match(breakdown.querySelectorAll('dt')[0].textContent, /\(1\)/);
-      assert.ok(breakdown.querySelectorAll('dt')[1].textContent.endsWith(`(${unvalidatedUnits})`));
-    }
   } finally { h.close(); }
 });

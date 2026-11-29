@@ -1,4 +1,4 @@
-const registrationState = {
+const registrationSharedState = {
   school: null,
   participants: [],
   registrations: [],
@@ -19,7 +19,90 @@ const registrationState = {
   registrationDisciplines: []
 };
 
-let schoolLoadPromise = null;
+// Each subview owns its lists and request lifetime. The proxy preserves the
+// existing shared helpers while controllers retain a reference to their own state.
+const registrationViewContexts = new Map();
+const registrationDataKeys = ['school', 'participants', 'registrations', 'organizerRegistrations',
+  'paymentDocuments', 'schools', 'registrationConfig', 'registrationCategories', 'registrationDisciplines'];
+function getActiveRegistrationView() {
+  return registrationViewContexts.get(registrationNavigationState.activeKey) || null;
+}
+const registrationState = new Proxy(registrationSharedState, {
+  get(target, key) { return Reflect.get(getActiveRegistrationView()?.state || target, key); },
+  set(target, key, value) { return Reflect.set(getActiveRegistrationView()?.state || target, key, value); }
+});
+function getRegistrationSessionKey() {
+  const user = getUserFromToken();
+  return `${getEvent()?.id ?? ''}:${user?.role ?? ''}:${user?.id ?? ''}`;
+}
+function registrationStaleRequest() {
+  const error = new Error('Registration view changed');
+  error.name = 'AbortError';
+  return error;
+}
+function getRegistrationView(key) {
+  if (registrationViewContexts.has(key)) return registrationViewContexts.get(key);
+  const state = Object.create(registrationSharedState);
+  const reset = () => registrationDataKeys.forEach(name => {
+    state[name] = name === 'school' ? null : name === 'registrationConfig'
+      ? { categories: [], styles: [] } : [];
+  });
+  reset();
+  const view = {
+    key, state, initialized: false, revision: 0, session: '', loader: null, lastLoad: -1,
+    enter() {
+      const session = getRegistrationSessionKey();
+      reset();
+      this.session = session;
+      this.revision++;
+      for (const cache of Object.values(registrationResourceCache)) {
+        for (const cacheKey of cache.keys()) if (cacheKey.startsWith(`${key}:`)) cache.delete(cacheKey);
+      }
+    },
+    active() { return registrationNavigationState.activeKey === key && this.session === getRegistrationSessionKey(); },
+    capture() { return `${this.session}:${this.revision}`; },
+    current(scope) { return this.active() && scope === this.capture(); },
+    async load() {
+      if (!this.loader || !this.active() || this.lastLoad === this.revision) return;
+      this.lastLoad = this.revision;
+      try { await this.loader(); } catch (error) {
+        if (error.name !== 'AbortError' && this.active()) console.error(`Registration ${key} load failed:`, error);
+      }
+    }
+  };
+  registrationViewContexts.set(key, view);
+  return view;
+}
+function registerRegistrationViewLoader(key, loader) {
+  const view = getRegistrationView(key);
+  view.loader = loader;
+  view.load();
+}
+function bindRegistrationViewRequest(view, request) {
+  return async (...args) => {
+    if (!view.active()) throw registrationStaleRequest();
+    const scope = view.capture();
+    const result = await request(...args);
+    if (!view.current(scope)) throw registrationStaleRequest();
+    return result;
+  };
+}
+function initializeRegistrationView(key) {
+  const role = registrationNavigationState.role;
+  const initializers = {
+    dashboard: () => { if (role === 'organizer') initOrganizerDashboard(); },
+    school: () => initSchoolTab(), participants: () => initParticipantsTab(role),
+    competitions: () => window.initCompetitionsTab?.(), 'org-registrations': () => initOrganizerRegistrationsTab(),
+    schools: () => initSchoolsTab(),
+    'registration-categories': () => { initRegistrationCategoriesTab(); window.initRegistrationSupplements?.(); },
+    'registration-disciplines': () => initRegistrationDisciplinesTab(),
+    'registration-quotas': () => window.initRegistrationQuotas?.(),
+    'event-sync': () => initEventSyncTab(), payments: () => window.initPaymentsTab?.(role)
+  };
+  initializers[key]?.();
+}
+
+const registrationSchoolRequests = new Map();
 const registrationResourceCache = {
   eventSchools: new Map(),
   registrationCategories: new Map(),
@@ -174,11 +257,15 @@ function getRegistrationEventKey(eventId = getEvent()?.id) {
 }
 
 async function fetchRegistrationResource(resourceType, key, fetcher, { force = false } = {}) {
+  const view = getActiveRegistrationView();
+  const scope = view?.capture();
+  key = view ? `${view.key}:${scope}:${key}` : key;
   const cache = registrationResourceCache[resourceType];
   const requests = registrationResourceRequests[resourceType];
 
   if (force) {
     cache.delete(key);
+    requests.delete(key);
   }
 
   if (cache.has(key)) {
@@ -191,6 +278,7 @@ async function fetchRegistrationResource(resourceType, key, fetcher, { force = f
 
   const request = (async () => {
     const data = await fetcher();
+    if ((view && !view.current(scope)) || requests.get(key) !== request) throw registrationStaleRequest();
     cache.set(key, data);
     return data;
   })();
@@ -200,11 +288,12 @@ async function fetchRegistrationResource(resourceType, key, fetcher, { force = f
   try {
     return await request;
   } finally {
-    requests.delete(key);
+    if (requests.get(key) === request) requests.delete(key);
   }
 }
 
 async function fetchEventSchools({ force = false } = {}) {
+  const target = getActiveRegistrationView()?.state || registrationSharedState;
   const eventObj = getEvent();
   const eventId = eventObj?.id;
   const key = getRegistrationEventKey(eventId);
@@ -219,7 +308,7 @@ async function fetchEventSchools({ force = false } = {}) {
       ? `${API_BASE_URL}/api/schools?${params.toString()}`
       : `${API_BASE_URL}/api/schools`;
 
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) {
       throw new Error(t('schools_load_error', 'Error loading schools.'));
     }
@@ -228,11 +317,12 @@ async function fetchEventSchools({ force = false } = {}) {
     return Array.isArray(data) ? data : [];
   }, { force });
 
-  registrationState.schools = schools;
+  target.schools = schools;
   return schools;
 }
 
 async function fetchRegistrationCategories({ force = false } = {}) {
+  const target = getActiveRegistrationView()?.state || registrationSharedState;
   const eventObj = getEvent();
   const eventId = eventObj?.id;
   const key = getRegistrationEventKey(eventId);
@@ -247,7 +337,7 @@ async function fetchRegistrationCategories({ force = false } = {}) {
       ? `${API_BASE_URL}/api/registrations/categories?${params.toString()}`
       : `${API_BASE_URL}/api/registrations/categories`;
 
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) {
       throw new Error(t('registration_categories_load_error', 'Error loading categories.'));
     }
@@ -258,12 +348,13 @@ async function fetchRegistrationCategories({ force = false } = {}) {
       : (Array.isArray(data?.categories) ? data.categories : []);
   }, { force });
 
-  registrationState.registrationCategories = categories;
-  syncRegistrationConfigState();
+  target.registrationCategories = categories;
+  syncRegistrationConfigState(target);
   return categories;
 }
 
 async function fetchRegistrationStyles({ force = false } = {}) {
+  const target = getActiveRegistrationView()?.state || registrationSharedState;
   const eventObj = getEvent();
   const eventId = eventObj?.id;
   const key = getRegistrationEventKey(eventId);
@@ -278,7 +369,7 @@ async function fetchRegistrationStyles({ force = false } = {}) {
       ? `${API_BASE_URL}/api/registrations/styles?${params.toString()}`
       : `${API_BASE_URL}/api/registrations/styles`;
 
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) {
       throw new Error(t('registration_disciplines_load_error', 'Error loading disciplines.'));
     }
@@ -289,8 +380,8 @@ async function fetchRegistrationStyles({ force = false } = {}) {
       : (Array.isArray(data?.styles) ? data.styles : (Array.isArray(data?.disciplines) ? data.disciplines : []));
   }, { force });
 
-  registrationState.registrationDisciplines = styles;
-  syncRegistrationConfigState();
+  target.registrationDisciplines = styles;
+  syncRegistrationConfigState(target);
   return styles;
 }
 
@@ -437,7 +528,7 @@ async function hydrateValidatedRegistrationMembers(registrations, options = {}) 
     const url = `${API_BASE_URL}/api/registrations/${encodeURIComponent(registration.id)}${query ? `?${query}` : ''}`;
 
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) {
         return registration;
       }
@@ -454,25 +545,13 @@ async function hydrateValidatedRegistrationMembers(registrations, options = {}) 
 }
 
 async function fetchOrganizerRegistrationsForEvent() {
-  const params = new URLSearchParams();
-  const eventObj = getEvent();
-  if (eventObj?.id) {
-    params.set('event_id', eventObj.id);
-  }
-
-  const url = params.toString()
-    ? `${API_BASE_URL}${registrationSyncEndpoints.organizerRegistrations}?${params.toString()}`
-    : `${API_BASE_URL}${registrationSyncEndpoints.organizerRegistrations}`;
-
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(t('org_registrations_load_error', 'Error loading registrations.'));
-  }
-
-  const data = await res.json();
-  const registrations = Array.isArray(data) ? data : [];
+  const view = getActiveRegistrationView();
+  const scope = view?.capture();
+  const target = view?.state || registrationSharedState;
+  const registrations = await fetchRegistrationViewRows(registrationSyncEndpoints.organizerRegistrations);
   const registrationsWithMembers = await hydrateValidatedRegistrationMembers(registrations);
-  registrationState.organizerRegistrations = registrationsWithMembers;
+  if (view && !view.current(scope)) throw registrationStaleRequest();
+  target.organizerRegistrations = registrationsWithMembers;
   return registrationsWithMembers;
 }
 
@@ -626,13 +705,13 @@ function initRegistrationTableScrolling() {
   scheduleUpdate();
 }
 
-function syncRegistrationConfigState() {
-  registrationState.registrationConfig = {
-    categories: Array.isArray(registrationState.registrationCategories)
-      ? registrationState.registrationCategories
+function syncRegistrationConfigState(target = registrationState) {
+  target.registrationConfig = {
+    categories: Array.isArray(target.registrationCategories)
+      ? target.registrationCategories
       : [],
-    styles: Array.isArray(registrationState.registrationDisciplines)
-      ? registrationState.registrationDisciplines
+    styles: Array.isArray(target.registrationDisciplines)
+      ? target.registrationDisciplines
       : []
   };
 }
@@ -651,18 +730,23 @@ function notifyRegistrationParticipantsUpdate() {
 }
 
 // Shared by the Participants tab and extras; competition enrolment is irrelevant.
-async function fetchRegistrationParticipants(schoolId = null) {
+async function fetchRegistrationViewRows(path, filters = {}, errorMessage = t('registration_load_error', 'Unable to load data.')) {
+  const view = getActiveRegistrationView();
+  const scope = view?.capture();
+  const session = getRegistrationSessionKey();
   const params = new URLSearchParams();
-  if (schoolId != null) params.set('school_id', schoolId);
-  const eventId = getEvent()?.id;
-  if (eventId) params.set('event_id', eventId);
-  const query = params.toString();
-  const res = await fetch(`${API_BASE_URL}/api/participants${query ? `?${query}` : ''}`);
-  if (!res.ok) {
-    throw new Error(t('registration_participants_load_error', 'Error loading participants.'));
-  }
+  Object.entries({ ...filters, event_id: getEvent()?.id }).forEach(([key, value]) => {
+    if (value != null && value !== '') params.set(key, value);
+  });
+  const res = await fetch(`${API_BASE_URL}${path}?${params}`, { cache: 'no-store' });
   const data = await res.json();
+  if (session !== getRegistrationSessionKey() || (view && !view.current(scope))) throw registrationStaleRequest();
+  if (!res.ok) throw new Error(data?.error || errorMessage);
   return Array.isArray(data) ? data : [];
+}
+
+async function fetchRegistrationParticipants(schoolId = null) {
+  return fetchRegistrationViewRows('/api/participants', { school_id: schoolId }, t('registration_participants_load_error', 'Error loading participants.'));
 }
 
 function notifySchoolRegistrationsUpdate(detail = {}) {
@@ -686,25 +770,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   initRegistrationBasesDocumentLinks();
   const user = getUserFromToken();
   const role = getRegistrationRole(user);
-  window.RegistrationQuotaAvailability?.init();
   window.RegistrationExtras?.init(role);
   setupRegistrationNavigation(role);
-  if (role === 'school') {
-    initSchoolTab();
-    initCompetitionsTab();
-    initSchoolDashboard();
-  }
-  initParticipantsTab(role);
-  if (role === 'organizer') {
-    initOrganizerDashboard();
-    initSchoolsTab();
-    initOrganizerRegistrationsTab();
-    initRegistrationCategoriesTab();
-    initRegistrationSupplements();
-    initRegistrationDisciplinesTab();
-    initRegistrationQuotas();
-    initEventSyncTab();
-  }
 });
 
 async function loadRegistrationEventInfo() {
@@ -721,23 +788,23 @@ async function loadRegistrationEventInfo() {
     }
 
     const eventInfo = await response.json();
-    registrationState.emailContact = String(eventInfo?.email_contact ?? '').trim();
+    registrationSharedState.emailContact = String(eventInfo?.email_contact ?? '').trim();
     const paymentInstructions = String(eventInfo?.payment_instructions ?? '').trim();
     const registrationAcceptText = String(eventInfo?.registration_accept_text ?? '').trim();
-    registrationState.paymentInstructionsAvailable = Boolean(paymentInstructions);
-    registrationState.registrationAcceptText = sanitizeRegistrationPaymentInstructionsHtml(registrationAcceptText);
-    registrationState.basesDocument = String(eventInfo?.bases_document ?? '').trim();
-    registrationState.authorizationTemplate = String(eventInfo?.authorization_template ?? '').trim();
-    registrationState.authorizationChildTemplate = String(eventInfo?.authorization_child_template ?? '').trim();
+    registrationSharedState.paymentInstructionsAvailable = Boolean(paymentInstructions);
+    registrationSharedState.registrationAcceptText = sanitizeRegistrationPaymentInstructionsHtml(registrationAcceptText);
+    registrationSharedState.basesDocument = String(eventInfo?.bases_document ?? '').trim();
+    registrationSharedState.authorizationTemplate = String(eventInfo?.authorization_template ?? '').trim();
+    registrationSharedState.authorizationChildTemplate = String(eventInfo?.authorization_child_template ?? '').trim();
     contentEl.innerHTML = sanitizeRegistrationPaymentInstructionsHtml(paymentInstructions);
   } catch (error) {
     console.error('Error loading event information:', error);
-    registrationState.paymentInstructionsAvailable = false;
-    registrationState.registrationAcceptText = '';
-    registrationState.emailContact = '';
-    registrationState.basesDocument = '';
-    registrationState.authorizationTemplate = '';
-    registrationState.authorizationChildTemplate = '';
+    registrationSharedState.paymentInstructionsAvailable = false;
+    registrationSharedState.registrationAcceptText = '';
+    registrationSharedState.emailContact = '';
+    registrationSharedState.basesDocument = '';
+    registrationSharedState.authorizationTemplate = '';
+    registrationSharedState.authorizationChildTemplate = '';
     contentEl.replaceChildren();
   } finally {
     window.dispatchEvent(new CustomEvent('registration:payment-instructions-updated'));
@@ -816,8 +883,6 @@ function getSafeRegistrationDocumentUrl(rawUrl) {
 function setupRegistrationNavigation(role) {
   registrationNavigationState.role = role;
   applyIndividualRegistrationVisibility();
-  // Register the single payment loader before the first panel-changed event.
-  initPaymentsTab(role);
   initRegistrationDashboard(role);
   applyRegistrationRoleVisibility(role);
   renderRegistrationSidebar(role);
@@ -1236,6 +1301,10 @@ function showRegistrationPanel(panelKey) {
   });
 
   registrationNavigationState.activeKey = activeItem.key;
+  const view = getRegistrationView(activeItem.key);
+  view.enter();
+  initializeRegistrationView(activeItem.key);
+  view.load();
   history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${activeItem.paneId}`);
   hideRegistrationSidebarOffcanvas();
   window.dispatchEvent(new CustomEvent('registration:panel-changed', {
@@ -1320,289 +1389,10 @@ function initRegistrationDashboard(role) {
   text.textContent = t('registration_sidebar_section', 'Registration');
 }
 
-const REGISTRATION_DASHBOARD_STATUS_ORDER = [
-  { code: 'CRE', label: 'registration_status_creation', fallback: 'Draft', color: '#65b6ff', dataLabelColor: '#061622' },
-  { code: 'PEN', label: 'registration_status_pending', fallback: 'Pending validation', color: '#ffc54d', dataLabelColor: '#061622' },
-  { code: 'REJ', label: 'registration_status_rejected', fallback: 'Rejected', color: '#ff747e', dataLabelColor: '#061622' },
-  { code: 'VAL', label: 'registration_status_validated', fallback: 'Validated', color: '#22d8ab', dataLabelColor: '#061622' }
-];
-const REGISTRATION_DASHBOARD_COMBINED_CHART = {
-  minHeight: 140,
-  chromeHeight: 84,
-  rowHeight: 36,
-  barHeightPercent: '68%',
-  labelFontSize: 11,
-  labelPadding: 24,
-  labelMinWidth: 180,
-  totalOffsetX: 10
-};
-
-function createRegistrationDashboardStatusCounts() {
-  return REGISTRATION_DASHBOARD_STATUS_ORDER.map((statusItem) => ({
-    ...statusItem,
-    count: 0
-  }));
-}
-
-function getRegistrationDashboardItemLabel(item) {
-  return (
-    item?.name
-    || item?.label
-    || item?.category_name
-    || item?.style_name
-    || item?.discipline_name
-    || t('registration_dashboard_unassigned', 'Unassigned')
-  );
-}
-
-function buildRegistrationCategoryStyleStatusEntries(registrations, options = {}) {
-  const {
-    categoriesById = new Map(),
-    stylesById = new Map(),
-    getCategoryId = (registration) => registration?.reg_category_id ?? registration?.category_id ?? registration?.reg_category?.id ?? '',
-    getStyleId = (registration) => registration?.reg_style_id ?? registration?.style_id ?? registration?.reg_style?.id ?? '',
-    language = localStorage.getItem('lang') || document.documentElement.getAttribute('lang') || 'es'
-  } = options;
-
-  const entries = new Map();
-
-  (Array.isArray(registrations) ? registrations : []).forEach((registration) => {
-    const categoryId = getCategoryId(registration);
-    const categoryMeta = categoriesById.get(`${categoryId}`) || null;
-    const categoryLabel = registration?.category_name || getRegistrationDashboardItemLabel(categoryMeta);
-    const styleId = getStyleId(registration);
-    const styleMeta = stylesById.get(`${styleId}`) || null;
-    const styleLabel = registration?.style_name || getRegistrationDashboardItemLabel(styleMeta);
-    const categoryKey = categoryId ? `category:${categoryId}` : `category:${categoryLabel}`;
-    const styleKey = styleId ? `style:${styleId}` : `style:${styleLabel}`;
-    const entryKey = `${categoryKey}__${styleKey}`;
-
-    const entry = entries.get(entryKey) || {
-      label: `${categoryLabel} / ${styleLabel}`,
-      categoryLabel,
-      categoryPosition: Number.isFinite(Number(categoryMeta?.position)) ? Number(categoryMeta.position) : Number.MAX_SAFE_INTEGER,
-      styleLabel,
-      stylePosition: Number.isFinite(Number(styleMeta?.position)) ? Number(styleMeta.position) : Number.MAX_SAFE_INTEGER,
-      total: 0,
-      status: REGISTRATION_DASHBOARD_STATUS_ORDER.reduce((summary, statusItem) => {
-        summary[statusItem.code] = 0;
-        return summary;
-      }, {})
-    };
-
-    const statusCode = `${registration?.status || ''}`;
-    if (Object.prototype.hasOwnProperty.call(entry.status, statusCode)) {
-      entry.status[statusCode] += 1;
-    }
-    entry.total += 1;
-    entries.set(entryKey, entry);
-  });
-
-  return [...entries.values()].sort((left, right) => {
-    if (left.categoryPosition !== right.categoryPosition) {
-      return left.categoryPosition - right.categoryPosition;
-    }
-    const categoryCompare = left.categoryLabel.localeCompare(right.categoryLabel, language);
-    if (categoryCompare !== 0) {
-      return categoryCompare;
-    }
-    if (left.stylePosition !== right.stylePosition) {
-      return left.stylePosition - right.stylePosition;
-    }
-    const styleCompare = left.styleLabel.localeCompare(right.styleLabel, language);
-    if (styleCompare !== 0) {
-      return styleCompare;
-    }
-    return right.total - left.total;
-  });
-}
-
-function getRegistrationDashboardHorizontalChartHeight(entries) {
-  const rowCount = Math.max(1, Array.isArray(entries) ? entries.length : 0);
-  return Math.max(
-    REGISTRATION_DASHBOARD_COMBINED_CHART.minHeight,
-    REGISTRATION_DASHBOARD_COMBINED_CHART.chromeHeight + (rowCount * REGISTRATION_DASHBOARD_COMBINED_CHART.rowHeight)
-  );
-}
-
-function getRegistrationDashboardMaxTotal(entries) {
-  return (Array.isArray(entries) ? entries : []).reduce((maxTotal, entry) => (
-    Math.max(maxTotal, Number(entry?.total) || 0)
-  ), 0);
-}
-
-function buildRegistrationDashboardStatusChartSeries(entries) {
-  return REGISTRATION_DASHBOARD_STATUS_ORDER.map((statusItem) => ({
-    name: t(statusItem.label, statusItem.fallback),
-    data: (Array.isArray(entries) ? entries : []).map((entry) => entry?.status?.[statusItem.code] || 0)
-  }));
-}
-
-function getRegistrationDashboardLabelWidth(entries, ui) {
-  const labels = (Array.isArray(entries) ? entries : [])
-    .map((entry) => `${entry?.label || ''}`.trim())
-    .filter(Boolean);
-
-  if (!labels.length || typeof document === 'undefined') {
-    return REGISTRATION_DASHBOARD_COMBINED_CHART.labelMinWidth;
-  }
-
-  const canvas = getRegistrationDashboardLabelWidth.canvas || document.createElement('canvas');
-  getRegistrationDashboardLabelWidth.canvas = canvas;
-  const context = canvas.getContext('2d');
-
-  if (!context) {
-    return REGISTRATION_DASHBOARD_COMBINED_CHART.labelMinWidth;
-  }
-
-  context.font = `400 ${REGISTRATION_DASHBOARD_COMBINED_CHART.labelFontSize}px ${ui.fontFamily || 'sans-serif'}`;
-
-  const maxTextWidth = labels.reduce((maxWidth, label) => (
-    Math.max(maxWidth, Math.ceil(context.measureText(label).width))
-  ), 0);
-
-  return Math.max(
-    REGISTRATION_DASHBOARD_COMBINED_CHART.labelMinWidth,
-    maxTextWidth + REGISTRATION_DASHBOARD_COMBINED_CHART.labelPadding
-  );
-}
-
-function renderRegistrationDashboardCategoryStyleChart({
-  renderChart,
-  chartKey,
-  element,
-  entries,
-  baseOptions,
-  ui,
-  formatInteger
-}) {
-  const chartHeight = getRegistrationDashboardHorizontalChartHeight(entries);
-  const labelWidth = getRegistrationDashboardLabelWidth(entries, ui);
-  const maxTotal = getRegistrationDashboardMaxTotal(entries);
-  const xAxisMax = Math.max(1, maxTotal);
-
-  if (element) {
-    element.style.minHeight = `${chartHeight}px`;
-    element.style.height = `${chartHeight}px`;
-  }
-
-  const horizontalLabelOptions = {
-    minWidth: labelWidth,
-    maxWidth: labelWidth,
-    offsetX: 0,
-    trim: false,
-    style: {
-      colors: ui.muted,
-      fontSize: `${REGISTRATION_DASHBOARD_COMBINED_CHART.labelFontSize}px`
-    }
-  };
-  const statusDataLabels = {
-    enabled: true,
-    formatter: (value) => {
-      const number = Number(value);
-      return number > 0 ? formatInteger(number) : '';
-    },
-    textAnchor: 'middle',
-    offsetX: 0,
-    style: {
-      colors: REGISTRATION_DASHBOARD_STATUS_ORDER.map((statusItem) => statusItem.dataLabelColor),
-      fontSize: '11px',
-      fontWeight: 700
-    },
-    background: {
-      enabled: false
-    },
-    dropShadow: {
-      enabled: false
-    }
-  };
-
-  renderChart(chartKey, element, {
-    ...baseOptions,
-    chart: {
-      ...baseOptions.chart,
-      type: 'bar',
-      height: chartHeight,
-      stacked: true,
-      stackType: 'normal',
-      offsetX: -8
-    },
-    legend: {
-      show: true,
-      position: 'top',
-      horizontalAlign: 'left',
-      fontSize: '12px',
-      fontWeight: 600,
-      labels: {
-        colors: ui.muted
-      },
-      markers: {
-        radius: 2
-      }
-    },
-    dataLabels: statusDataLabels,
-    colors: REGISTRATION_DASHBOARD_STATUS_ORDER.map((statusItem) => statusItem.color),
-    stroke: {
-      width: 1,
-      colors: ['#ffffff']
-    },
-    grid: {
-      ...baseOptions.grid,
-      padding: {
-        left: 0,
-        right: 28,
-        top: 6
-      }
-    },
-    plotOptions: {
-      bar: {
-        horizontal: true,
-        borderRadius: 4,
-        barHeight: REGISTRATION_DASHBOARD_COMBINED_CHART.barHeightPercent,
-        dataLabels: {
-          position: 'center',
-          total: {
-            enabled: true,
-            formatter: (value, opts) => formatInteger((Array.isArray(entries) ? entries[opts.dataPointIndex]?.total : value) || 0),
-            offsetX: REGISTRATION_DASHBOARD_COMBINED_CHART.totalOffsetX,
-            style: {
-              color: ui.text,
-              fontSize: '11px',
-              fontFamily: ui.fontFamily,
-              fontWeight: 700
-            }
-          }
-        }
-      }
-    },
-    series: buildRegistrationDashboardStatusChartSeries(entries),
-    xaxis: {
-      min: 0,
-      max: xAxisMax,
-      tickAmount: xAxisMax,
-      stepSize: 1,
-      decimalsInFloat: 0,
-      categories: (Array.isArray(entries) ? entries : []).map((entry) => entry.label),
-      labels: {
-        formatter: (value) => `${Math.round(Number(value) || 0)}`,
-        style: { colors: ui.muted }
-      }
-    },
-    yaxis: {
-      labels: horizontalLabelOptions
-    },
-    tooltip: {
-      ...baseOptions.tooltip,
-      shared: true,
-      intersect: false,
-      y: {
-        formatter: (value) => formatInteger(value)
-      }
-    }
-  });
-}
-
 function initOrganizerDashboard() {
+  const view = getRegistrationView('dashboard');
+  if (view.initialized) return;
+  view.initialized = true;
   const dashboardPane = document.getElementById('dashboard');
   const dashboardRoot = document.getElementById('registrationOrganizerDashboard');
   const panelsContainer = dashboardRoot?.querySelector('.registration-dashboard-panels');
@@ -1610,34 +1400,7 @@ function initOrganizerDashboard() {
     return;
   }
 
-  const statElements = {
-    schools: document.getElementById('organizerDashboardSchoolsValue'),
-    participants: document.getElementById('organizerDashboardParticipantsValue'),
-    registrations: document.getElementById('organizerDashboardRegistrationsValue'),
-    categoriesWithout: document.getElementById('organizerDashboardCategoriesWithoutValue'),
-    categoriesWithoutAction: document.getElementById('organizerDashboardCategoriesWithoutAction'),
-    stylesWithout: document.getElementById('organizerDashboardStylesWithoutValue'),
-    stylesWithoutAction: document.getElementById('organizerDashboardStylesWithoutAction'),
-    statusCre: document.getElementById('organizerDashboardStatusCreValue'),
-    statusPen: document.getElementById('organizerDashboardStatusPenValue'),
-    statusVal: document.getElementById('organizerDashboardStatusValValue'),
-    statusRej: document.getElementById('organizerDashboardStatusRejValue'),
-    totalAmount: document.getElementById('organizerDashboardTotalAmountValue'),
-    totalAmountMeta: document.getElementById('organizerDashboardTotalAmountMeta'),
-    paidAmount: document.getElementById('organizerDashboardPaidAmountValue'),
-    paidAmountMeta: document.getElementById('organizerDashboardPaidAmountMeta'),
-    pendingAmount: document.getElementById('organizerDashboardPendingAmountValue'),
-    pendingAmountMeta: document.getElementById('organizerDashboardPendingAmountMeta'),
-    pendingValidationPayments: document.getElementById('organizerDashboardPendingValidationPaymentsValue')
-  };
-  const missingItemsModalElements = {
-    root: document.getElementById('organizerDashboardMissingItemsModal'),
-    title: document.getElementById('organizerDashboardMissingItemsModalTitle'),
-    list: document.getElementById('organizerDashboardMissingItemsModalList'),
-    empty: document.getElementById('organizerDashboardMissingItemsModalEmpty')
-  };
   const chartElements = {
-    categoryStyles: document.getElementById('organizerDashboardCategoryChart'),
     registrationsByDay: document.getElementById('organizerDashboardRegistrationsByDayChart'),
     schoolsByDay: document.getElementById('organizerDashboardSchoolsByDayChart'),
     topSchools: document.getElementById('organizerDashboardTopSchoolsChart'),
@@ -1645,8 +1408,6 @@ function initOrganizerDashboard() {
   };
   const chartInstances = {};
   let renderQueued = false;
-  let needsChartRefresh = true;
-  let currentMetrics = null;
 
   const reorderDashboardPanels = () => {
     if (!panelsContainer) {
@@ -1654,8 +1415,6 @@ function initOrganizerDashboard() {
     }
 
     const orderedCards = [
-      panelsContainer.querySelector('#organizerDashboardStatusChart')?.closest('.card'),
-      chartElements.categoryStyles?.closest('.card'),
       chartElements.topSchools?.closest('.card'),
       chartElements.topRegistrationSchools?.closest('.card'),
       chartElements.registrationsByDay?.closest('.card'),
@@ -1674,17 +1433,6 @@ function initOrganizerDashboard() {
     return new Intl.NumberFormat(getLanguage()).format(Number.isFinite(number) ? number : 0);
   };
 
-  const sortDashboardItems = (items) => (
-    [...(Array.isArray(items) ? items : [])].sort((left, right) => {
-      const leftPosition = Number.isFinite(Number(left?.position)) ? Number(left.position) : Number.MAX_SAFE_INTEGER;
-      const rightPosition = Number.isFinite(Number(right?.position)) ? Number(right.position) : Number.MAX_SAFE_INTEGER;
-      if (leftPosition !== rightPosition) {
-        return leftPosition - rightPosition;
-      }
-      return getRegistrationDashboardItemLabel(left).localeCompare(getRegistrationDashboardItemLabel(right), getLanguage());
-    })
-  );
-
   const getUiColors = () => {
     const styles = getComputedStyle(document.body);
     return {
@@ -1692,8 +1440,10 @@ function initOrganizerDashboard() {
       muted: (styles.getPropertyValue('--bs-secondary-color') || '#b6c7da').trim(),
       border: (styles.getPropertyValue('--lm-border') || '#244057').trim(),
       primary: (styles.getPropertyValue('--bs-primary') || '#0d6efd').trim(),
-      warning: '#fd7e14',
-      purple: '#6f42c1',
+      creation: (styles.getPropertyValue('--lm-blue') || '#65b6ff').trim(),
+      warning: (styles.getPropertyValue('--lm-warning') || '#ffc54d').trim(),
+      success: (styles.getPropertyValue('--lm-green') || '#22d8ab').trim(),
+      danger: (styles.getPropertyValue('--lm-danger') || '#ff747e').trim(),
       fontFamily: (styles.getPropertyValue('--bs-body-font-family') || 'inherit').trim()
     };
   };
@@ -1721,19 +1471,6 @@ function initOrganizerDashboard() {
   };
 
   const getDateKey = (value) => formatDateKeyFromDate(parseDashboardDate(value));
-  const getTimestampDateKey = (value) => {
-    if (!value) return '';
-    if (typeof value === 'string') {
-      const rawValue = value.trim();
-      if (!rawValue) return '';
-      const match = rawValue.match(/^(\d{4}-\d{2}-\d{2})/);
-      if (match) {
-        return match[1];
-      }
-    }
-    return formatDateKeyFromDate(parseDashboardDate(value));
-  };
-
   const formatShortDate = (dateKey) => {
     const parsed = parseDashboardDate(dateKey);
     if (!parsed) return dateKey;
@@ -1741,67 +1478,6 @@ function initOrganizerDashboard() {
       day: '2-digit',
       month: '2-digit'
     }).format(parsed);
-  };
-
-  const getCreatedAt = (item) => item?.created_at || item?.createdAt || item?.date_created || item?.created || '';
-  const getSchoolName = (school) => school?.name || school?.school_name || '';
-  const getSchoolId = (item) => item?.school_id ?? item?.school?.id ?? '';
-  const getCategoryId = (registration) => registration?.reg_category_id ?? registration?.category_id ?? registration?.reg_category?.id ?? '';
-  const getStyleId = (registration) => registration?.reg_style_id ?? registration?.style_id ?? registration?.reg_style?.id ?? '';
-
-  const incrementEntryMap = (map, key, label, amount = 1) => {
-    if (!key) return;
-    const entry = map.get(key) || { label: label || t('registration_dashboard_unassigned', 'Unassigned'), value: 0 };
-    entry.value += amount;
-    if (!entry.label) {
-      entry.label = label || t('registration_dashboard_unassigned', 'Unassigned');
-    }
-    map.set(key, entry);
-  };
-
-  const getTopEntries = (map, limit = 5) => (
-    [...map.values()]
-      .sort((left, right) => {
-        if (right.value !== left.value) {
-          return right.value - left.value;
-        }
-        return left.label.localeCompare(right.label, getLanguage());
-      })
-      .slice(0, limit)
-  );
-
-  const buildDailySeries = (items, options = {}) => {
-    const counts = new Map();
-    (Array.isArray(items) ? items : []).forEach((item) => {
-      const dateKey = getTimestampDateKey(getCreatedAt(item));
-      if (!dateKey) return;
-      counts.set(dateKey, (counts.get(dateKey) || 0) + 1);
-    });
-
-    const startKey = getDateKey(options.start);
-    const endKey = getDateKey(options.end);
-    let orderedKeys = [];
-
-    if (startKey && endKey) {
-      const startDate = parseDashboardDate(startKey);
-      const endDate = parseDashboardDate(endKey);
-      if (startDate && endDate && startDate <= endDate) {
-        const cursor = new Date(startDate.getTime());
-        while (cursor <= endDate) {
-          orderedKeys.push(getDateKey(cursor));
-          cursor.setDate(cursor.getDate() + 1);
-        }
-      }
-    }
-
-    if (!orderedKeys.length) {
-      orderedKeys = [...counts.keys()].sort();
-    }
-
-    return {
-      categories: orderedKeys.map(formatShortDate),
-      values: orderedKeys.map((dateKey) => counts.get(dateKey) || 0)
-    };
   };
 
   const getWeeklyTickAmount = (series) => {
@@ -1842,9 +1518,8 @@ function initOrganizerDashboard() {
   });
 
   const buildTodayAnnotation = (series) => {
-    const categories = Array.isArray(series?.categories) ? series.categories : [];
     const todayLabel = formatShortDate(getDateKey(new Date()));
-    if (!todayLabel || !categories.includes(todayLabel)) {
+    if (!todayLabel || !series.dates.includes(getDateKey(new Date()))) {
       return null;
     }
 
@@ -1870,65 +1545,6 @@ function initOrganizerDashboard() {
     };
   };
 
-  const getParticipantRegistrationCount = (participant) => {
-    if (Array.isArray(participant?.choreos)) {
-      return { hasInfo: true, count: participant.choreos.length };
-    }
-    const directCount = Number(
-      participant?.registrations_count
-      ?? participant?.registration_count
-      ?? participant?.num_registrations
-      ?? participant?.registrationsCount
-    );
-    if (Number.isFinite(directCount)) {
-      return { hasInfo: true, count: directCount };
-    }
-
-    if (Object.prototype.hasOwnProperty.call(participant || {}, 'reg_cat_sty')
-      || Object.prototype.hasOwnProperty.call(participant || {}, 'regCatSty')) {
-      const rawValue = `${participant?.reg_cat_sty ?? participant?.regCatSty ?? ''}`.trim();
-      if (!rawValue || rawValue.toUpperCase() === 'NULL') {
-        return { hasInfo: true, count: 0 };
-      }
-
-      return {
-        hasInfo: true,
-        count: rawValue.split('|').map((value) => value.trim()).filter(Boolean).length
-      };
-    }
-
-    return { hasInfo: false, count: 0 };
-  };
-
-  const getRegisteredParticipantsCount = (registrations, participants, options = {}) => {
-    const relevantRegistrations = options.validatedOnly
-      ? registrations.filter((registration) => isRegistrationValidated(registration))
-      : registrations;
-
-    if (!options.validatedOnly && participants.length) {
-      let hasParticipantInfo = false;
-      const count = participants.reduce((total, participant) => {
-        const info = getParticipantRegistrationCount(participant);
-        hasParticipantInfo = hasParticipantInfo || info.hasInfo;
-        return total + (info.count > 0 ? 1 : 0);
-      }, 0);
-
-      if (hasParticipantInfo) {
-        return count;
-      }
-    }
-
-    const uniqueParticipantsCount = getUniqueRegistrationParticipantsCount(relevantRegistrations);
-    if (uniqueParticipantsCount !== null) {
-      return uniqueParticipantsCount;
-    }
-
-    return relevantRegistrations.reduce(
-      (sum, registration) => sum + getRegistrationParticipantsTotal(registration),
-      0
-    );
-  };
-
   const renderChart = (key, element, options) => {
     if (!element || typeof ApexCharts === 'undefined') {
       return;
@@ -1939,182 +1555,19 @@ function initOrganizerDashboard() {
     chartInstances[key].render();
   };
 
-  const renderStats = (metrics) => {
-    if (statElements.schools) statElements.schools.textContent = formatInteger(metrics.totalSchools);
-    if (statElements.participants) statElements.participants.textContent = formatInteger(metrics.totalParticipants);
-    if (statElements.registrations) statElements.registrations.textContent = formatInteger(metrics.totalRegistrations);
-    if (statElements.categoriesWithout) statElements.categoriesWithout.textContent = formatInteger(metrics.categoriesWithoutRegistrations);
-    if (statElements.stylesWithout) statElements.stylesWithout.textContent = formatInteger(metrics.stylesWithoutRegistrations);
-    if (statElements.statusCre) statElements.statusCre.textContent = formatInteger(metrics.status.CRE);
-    if (statElements.statusPen) statElements.statusPen.textContent = formatInteger(metrics.status.PEN);
-    if (statElements.statusVal) statElements.statusVal.textContent = formatInteger(metrics.status.VAL);
-    if (statElements.statusRej) statElements.statusRej.textContent = formatInteger(metrics.status.REJ);
-    if (statElements.totalAmount) statElements.totalAmount.textContent = metrics.dashboardFinance.totalAmount == null ? '—' : formatRegistrationCurrency(metrics.dashboardFinance.totalAmount);
-    renderRegistrationFinanceBreakdown('organizerDashboardTotalBreakdown', metrics.dashboardFinance);
-    if (statElements.totalAmountMeta) {
-      statElements.totalAmountMeta.textContent = `${formatInteger(metrics.dashboardFinance.registeredParticipantsCount)} ${t('registration_dashboard_kpi_participants', 'Participants')} / ${formatInteger(metrics.dashboardFinance.totalRegistrationsCount)} ${t('registration_dashboard_kpi_registrations', 'Registrations')}`;
-    }
-    if (statElements.paidAmount) statElements.paidAmount.textContent = formatRegistrationCurrency(metrics.dashboardFinance.paidAmount);
-    if (statElements.paidAmountMeta) {
-      statElements.paidAmountMeta.textContent = `${formatInteger(metrics.dashboardFinance.validatedPaymentsCount)} ${t('registration_payments_validated', 'Validated payments')}`;
-    }
-    if (statElements.pendingAmount) statElements.pendingAmount.textContent = metrics.dashboardFinance.pendingAmount == null ? '—' : formatRegistrationCurrency(metrics.dashboardFinance.pendingAmount);
-    if (statElements.pendingAmountMeta) {
-      statElements.pendingAmountMeta.textContent = `${formatInteger(metrics.dashboardFinance.totalRegistrationsCount)} ${t('registration_dashboard_kpi_registrations', 'Registrations')}`;
-    }
-    if (statElements.pendingValidationPayments) {
-      statElements.pendingValidationPayments.textContent = formatInteger(metrics.dashboardFinance.pendingValidationPaymentsCount);
-    }
-
-    const showListLabel = t('registration_dashboard_show_list', 'Show list');
-    if (statElements.categoriesWithoutAction) {
-      const hasMissingCategories = metrics.categoriesWithoutRegistrations > 0;
-      statElements.categoriesWithoutAction.disabled = !hasMissingCategories;
-      statElements.categoriesWithoutAction.title = `${showListLabel}: ${t('registration_dashboard_kpi_categories_without_registrations', 'Categories without registrations')}`;
-      statElements.categoriesWithoutAction.setAttribute('aria-label', statElements.categoriesWithoutAction.title);
-    }
-    if (statElements.stylesWithoutAction) {
-      const hasMissingStyles = metrics.stylesWithoutRegistrations > 0;
-      statElements.stylesWithoutAction.disabled = !hasMissingStyles;
-      statElements.stylesWithoutAction.title = `${showListLabel}: ${t('registration_dashboard_kpi_styles_without_registrations', 'Styles without registrations')}`;
-      statElements.stylesWithoutAction.setAttribute('aria-label', statElements.stylesWithoutAction.title);
-    }
-  };
-
-  const openMissingItemsModal = (type) => {
-    if (!missingItemsModalElements.root || !missingItemsModalElements.title || !missingItemsModalElements.list) {
-      return;
-    }
-
-    const metrics = currentMetrics || buildMetrics();
-    const isCategories = type === 'categories';
-    const title = isCategories
-      ? t('registration_dashboard_kpi_categories_without_registrations', 'Categories without registrations')
-      : t('registration_dashboard_kpi_styles_without_registrations', 'Styles without registrations');
-    const items = isCategories
-      ? metrics.categoriesWithoutRegistrationItems
-      : metrics.stylesWithoutRegistrationItems;
-
-    missingItemsModalElements.title.textContent = title;
-    missingItemsModalElements.list.innerHTML = '';
-
-    if (!Array.isArray(items) || !items.length) {
-      if (missingItemsModalElements.empty) {
-        missingItemsModalElements.empty.classList.remove('d-none');
-      }
-    } else {
-      if (missingItemsModalElements.empty) {
-        missingItemsModalElements.empty.classList.add('d-none');
-      }
-
-      items.forEach((item) => {
-        const li = document.createElement('li');
-        li.className = 'list-group-item px-0';
-        li.textContent = getRegistrationDashboardItemLabel(item);
-        missingItemsModalElements.list.appendChild(li);
-      });
-    }
-
-    bootstrap.Modal.getOrCreateInstance(missingItemsModalElements.root).show();
-  };
 
   const buildMetrics = () => {
-    const eventObj = getEvent();
-    const schools = Array.isArray(registrationState.schools) ? registrationState.schools : [];
-    const participants = Array.isArray(registrationState.participants) ? registrationState.participants : [];
-    const registrations = (Array.isArray(registrationState.organizerRegistrations) ? registrationState.organizerRegistrations : [])
-      .filter((registration) => getRegistrationStatusValue(registration) !== 'DEL');
-    const categories = Array.isArray(registrationState.registrationCategories) ? registrationState.registrationCategories : [];
-    const styles = Array.isArray(registrationState.registrationDisciplines) ? registrationState.registrationDisciplines : [];
-    const schoolsById = new Map(schools.map((school) => [`${school.id}`, school]));
-    const categoriesById = new Map(categories.map((category) => [`${category.id}`, category]));
-    const stylesById = new Map(styles.map((style) => [`${style.id}`, style]));
-    const schoolCounts = new Map();
-    const schoolRegistrationCounts = new Map();
-    const categoryIdsWithRegistrations = new Set();
-    const styleIdsWithRegistrations = new Set();
-
-    const statusCounts = createRegistrationDashboardStatusCounts();
-
-    registrations.forEach((registration) => {
-      const matchingStatus = statusCounts.find((item) => item.code === `${registration?.status || ''}`);
-      if (matchingStatus) {
-        matchingStatus.count += 1;
-      }
-
-      const categoryId = getCategoryId(registration);
-      if (categoryId) {
-        categoryIdsWithRegistrations.add(`${categoryId}`);
-      }
-
-      const styleId = getStyleId(registration);
-      if (styleId) {
-        styleIdsWithRegistrations.add(`${styleId}`);
-      }
-
-      const schoolId = getSchoolId(registration);
-      const schoolLabel = registration?.school_name
-        || getSchoolName(schoolsById.get(`${schoolId}`))
-        || t('registration_dashboard_unassigned', 'Unassigned');
-      const schoolKey = schoolId ? `school:${schoolId}` : `school:${schoolLabel}`;
-      incrementEntryMap(schoolRegistrationCounts, schoolKey, schoolLabel, 1);
+    const rankings = window.RegistrationDashboardApi?.getSchoolRankings()
+      || { status: 'loading', topSchools: [], topRegistrationSchools: [] };
+    const timeline = window.RegistrationDashboardApi?.getTimeline()
+      || { status: 'loading', registrations: [], schools: [] };
+    const series = points => ({
+      dates: points.map(point => point.date),
+      categories: points.map(point => formatShortDate(point.date)),
+      values: points.map(point => point.count)
     });
-
-    if (participants.length) {
-      participants.forEach((participant) => {
-        const schoolId = getSchoolId(participant);
-        const schoolLabel = participant?.school_name
-          || getSchoolName(schoolsById.get(`${schoolId}`))
-          || t('registration_dashboard_unassigned', 'Unassigned');
-        const schoolKey = schoolId ? `school:${schoolId}` : `school:${schoolLabel}`;
-        incrementEntryMap(schoolCounts, schoolKey, schoolLabel, 1);
-      });
-    } else {
-      schools.forEach((school) => {
-        incrementEntryMap(
-          schoolCounts,
-          `school:${school.id}`,
-          getSchoolName(school) || t('registration_dashboard_unassigned', 'Unassigned'),
-          Number(school?.num_participants) || 0
-        );
-      });
-    }
-
-    return {
-      totalSchools: schools.length,
-      totalParticipants: participants.length,
-      totalRegistrations: registrations.length,
-      dashboardFinance: buildRegistrationDashboardFinanceMetrics(registrations, categoriesById),
-      categoriesWithoutRegistrations: categories.filter((category) => !categoryIdsWithRegistrations.has(`${category.id}`)).length,
-      stylesWithoutRegistrations: styles.filter((style) => !styleIdsWithRegistrations.has(`${style.id}`)).length,
-      categoriesWithoutRegistrationItems: sortDashboardItems(
-        categories.filter((category) => !categoryIdsWithRegistrations.has(`${category.id}`))
-      ),
-      stylesWithoutRegistrationItems: sortDashboardItems(
-        styles.filter((style) => !styleIdsWithRegistrations.has(`${style.id}`))
-      ),
-      status: statusCounts.reduce((summary, item) => {
-        summary[item.code] = item.count;
-        return summary;
-      }, {}),
-      categoryStyles: buildRegistrationCategoryStyleStatusEntries(registrations, {
-        categoriesById,
-        stylesById,
-        getCategoryId,
-        getStyleId,
-        language: getLanguage()
-      }),
-      registrationsByDay: buildDailySeries(registrations, {
-        start: eventObj?.registrationStart,
-        end: eventObj?.registrationEnd
-      }),
-      schoolsByDay: buildDailySeries(schools, {
-        start: eventObj?.registrationStart,
-        end: eventObj?.registrationEnd
-      }),
-      topSchools: getTopEntries(schoolCounts),
-      topRegistrationSchools: getTopEntries(schoolRegistrationCounts)
-    };
+    return { ...rankings, timelineStatus: timeline.status,
+      registrationsByDay: series(timeline.registrations), schoolsByDay: series(timeline.schools) };
   };
 
   const renderCharts = (metrics) => {
@@ -2122,6 +1575,14 @@ function initOrganizerDashboard() {
     const baseOptions = createBaseChartOptions(ui);
     const registrationsByDayAnnotation = buildTodayAnnotation(metrics.registrationsByDay);
     const schoolsByDayAnnotation = buildTodayAnnotation(metrics.schoolsByDay);
+    const apiNoData = status => ({ text: status === 'ready' ? baseOptions.noData.text
+      : status === 'error' ? t('registration_dashboard_api_unavailable', 'Unavailable')
+        : t('registration_dashboard_api_loading', 'Loading…') });
+    [chartElements.registrationsByDay, chartElements.schoolsByDay].forEach(element => {
+      if (!element) return;
+      element.dataset.apiState = metrics.timelineStatus;
+      element.setAttribute('aria-busy', String(metrics.timelineStatus === 'loading'));
+    });
     const horizontalBarDataLabels = {
       enabled: true,
       formatter: (value) => formatInteger(value),
@@ -2140,18 +1601,9 @@ function initOrganizerDashboard() {
       }
     };
 
-    renderRegistrationDashboardCategoryStyleChart({
-      renderChart,
-      chartKey: 'categoryStyles',
-      element: chartElements.categoryStyles,
-      entries: metrics.categoryStyles,
-      baseOptions,
-      ui,
-      formatInteger
-    });
-
     renderChart('registrationsByDay', chartElements.registrationsByDay, {
       ...baseOptions,
+      noData: apiNoData(metrics.timelineStatus),
       chart: {
         ...baseOptions.chart,
         type: 'line',
@@ -2191,6 +1643,7 @@ function initOrganizerDashboard() {
 
     renderChart('schoolsByDay', chartElements.schoolsByDay, {
       ...baseOptions,
+      noData: apiNoData(metrics.timelineStatus),
       chart: {
         ...baseOptions.chart,
         type: 'line',
@@ -2228,8 +1681,15 @@ function initOrganizerDashboard() {
       }
     });
 
+    const rankingNoData = apiNoData(metrics.status);
+    [chartElements.topSchools, chartElements.topRegistrationSchools].forEach(element => {
+      if (!element) return;
+      element.dataset.apiState = metrics.status;
+      element.setAttribute('aria-busy', String(metrics.status === 'loading'));
+    });
     renderChart('topSchools', chartElements.topSchools, {
       ...baseOptions,
+      noData: rankingNoData,
       chart: {
         ...baseOptions.chart,
         type: 'bar',
@@ -2272,33 +1732,47 @@ function initOrganizerDashboard() {
 
     renderChart('topRegistrationSchools', chartElements.topRegistrationSchools, {
       ...baseOptions,
+      noData: rankingNoData,
       chart: {
         ...baseOptions.chart,
         type: 'bar',
+        stacked: true,
         height: 280
       },
-      dataLabels: horizontalBarDataLabels,
+      dataLabels: { ...horizontalBarDataLabels,
+        formatter: value => value > 0 ? formatInteger(value) : '',
+        style: { ...horizontalBarDataLabels.style, colors: ['#071522'] }
+      },
+      legend: { show: true, labels: { colors: ui.muted },
+        onItemClick: { toggleDataSeries: false }, onItemHover: { highlightDataSeries: true } },
       grid: {
         ...baseOptions.grid,
         padding: {
           right: 20
         }
       },
-      colors: ['#6f42c1'],
+      colors: [ui.creation, ui.warning, ui.success, ui.danger],
       plotOptions: {
         bar: {
           horizontal: true,
           borderRadius: 4,
           barHeight: '58%',
           dataLabels: {
-            position: 'center'
+            position: 'center',
+            total: { enabled: true, offsetX: 6,
+              formatter: (value, options) => formatInteger(metrics.topRegistrationSchools[options?.dataPointIndex]?.value ?? value),
+              style: { color: ui.text, fontSize: '12px', fontWeight: 700 }
+            }
           }
         }
       },
-      series: [{
-        name: t('registration_dashboard_series_registrations', 'Registrations'),
-        data: metrics.topRegistrationSchools.map((item) => item.value)
-      }],
+      series: [
+        ['CRE', 'registration_status_creation', 'In creation'],
+        ['PEN', 'registration_status_pending', 'Pending'],
+        ['VAL', 'registration_status_validated', 'Validated'],
+        ['REJ', 'registration_status_rejected', 'Rejected']
+      ].map(([status, key, fallback]) => ({ name: t(key, fallback),
+        data: metrics.topRegistrationSchools.map(item => item.byStatus[status]) })),
       xaxis: {
         categories: metrics.topRegistrationSchools.map((item) => item.label),
         labels: {
@@ -2317,14 +1791,10 @@ function initOrganizerDashboard() {
     renderQueued = false;
     reorderDashboardPanels();
     const metrics = buildMetrics();
-    currentMetrics = metrics;
-    renderStats(metrics);
     if (!isDashboardVisible()) {
-      needsChartRefresh = true;
       return;
     }
     renderCharts(metrics);
-    needsChartRefresh = false;
   };
 
   const scheduleRender = () => {
@@ -2335,221 +1805,11 @@ function initOrganizerDashboard() {
     window.requestAnimationFrame(renderDashboard);
   };
 
-  window.addEventListener('registration:schools-updated', scheduleRender);
-  window.addEventListener('registration:participants-updated', scheduleRender);
-  window.addEventListener('registration:organizer-registrations-updated', scheduleRender);
-  window.addEventListener('registration:payment-documents-updated', scheduleRender);
-  window.addEventListener('registration:extras-finance-updated', scheduleRender);
-  window.addEventListener('registration:config-updated', scheduleRender);
-  statElements.categoriesWithoutAction?.addEventListener('click', () => openMissingItemsModal('categories'));
-  statElements.stylesWithoutAction?.addEventListener('click', () => openMissingItemsModal('styles'));
+  window.addEventListener('registration:dashboard-data-updated', () => {
+    if (view.active()) scheduleRender();
+  });
   window.addEventListener('registration:panel-changed', (event) => {
     if (event?.detail?.key !== 'dashboard') {
-      return;
-    }
-    window.setTimeout(scheduleRender, 0);
-  });
-
-  scheduleRender();
-}
-
-function initSchoolDashboard() {
-  const dashboardPane = document.getElementById('dashboard');
-  const dashboardRoot = document.getElementById('registrationSchoolDashboard');
-  if (!dashboardPane || !dashboardRoot) {
-    return;
-  }
-
-  const statElements = {
-    participants: document.getElementById('schoolDashboardParticipantsValue'),
-    registrations: document.getElementById('schoolDashboardRegistrationsValue'),
-    registrationsWithoutMusic: document.getElementById('schoolDashboardRegistrationsWithoutMusicValue'),
-    statusCre: document.getElementById('schoolDashboardStatusCreValue'),
-    statusPen: document.getElementById('schoolDashboardStatusPenValue'),
-    statusVal: document.getElementById('schoolDashboardStatusValValue'),
-    statusRej: document.getElementById('schoolDashboardStatusRejValue'),
-    totalAmount: document.getElementById('schoolDashboardTotalAmountValue'),
-    paidAmount: document.getElementById('schoolDashboardPaidAmountValue'),
-    paidAmountMeta: document.getElementById('schoolDashboardPaidAmountMeta'),
-    pendingAmount: document.getElementById('schoolDashboardPendingAmountValue'),
-    pendingAmountMeta: document.getElementById('schoolDashboardPendingAmountMeta'),
-    pendingValidationPayments: document.getElementById('schoolDashboardPendingValidationPaymentsValue')
-  };
-  const chartElements = {
-    categoryStyles: document.getElementById('schoolDashboardCategoryChart')
-  };
-  const chartInstances = {};
-  let renderQueued = false;
-  let needsChartRefresh = true;
-
-  const getLanguage = () => localStorage.getItem('lang') || document.documentElement.getAttribute('lang') || 'es';
-
-  const formatInteger = (value) => {
-    const number = Number(value);
-    return new Intl.NumberFormat(getLanguage()).format(Number.isFinite(number) ? number : 0);
-  };
-
-  const getUiColors = () => {
-    const styles = getComputedStyle(document.body);
-    return {
-      text: (styles.getPropertyValue('--bs-body-color') || '#f3f7fd').trim(),
-      muted: (styles.getPropertyValue('--bs-secondary-color') || '#b6c7da').trim(),
-      border: (styles.getPropertyValue('--lm-border') || '#244057').trim(),
-      primary: (styles.getPropertyValue('--lm-blue') || '#65b6ff').trim(),
-      warning: (styles.getPropertyValue('--lm-warning') || '#ffc54d').trim(),
-      purple: (styles.getPropertyValue('--lm-purple') || '#b68aff').trim(),
-      fontFamily: (styles.getPropertyValue('--bs-body-font-family') || 'inherit').trim()
-    };
-  };
-
-  const getCategoryId = (registration) => registration?.reg_category_id ?? registration?.category_id ?? registration?.reg_category?.id ?? '';
-  const getStyleId = (registration) => registration?.reg_style_id ?? registration?.style_id ?? registration?.reg_style?.id ?? '';
-  const hasMusic = (registration) => Number(registration?.has_music) === 1 || registration?.has_music === true || Boolean(registration?.audio);
-
-  const isDashboardVisible = () => dashboardPane.classList.contains('active') && !dashboardPane.classList.contains('d-none');
-
-  const destroyChart = (key) => {
-    if (!chartInstances[key]) {
-      return;
-    }
-    chartInstances[key].destroy();
-    delete chartInstances[key];
-  };
-
-  const createBaseChartOptions = (ui) => ({
-    chart: {
-      toolbar: { show: false },
-      zoom: { enabled: false },
-      animations: { speed: 260 },
-      background: 'transparent',
-      fontFamily: ui.fontFamily
-    },
-    dataLabels: { enabled: false },
-    legend: { show: false },
-    grid: {
-      borderColor: ui.border,
-      strokeDashArray: 4
-    },
-    noData: {
-      text: t('registration_dashboard_no_data', 'No data available')
-    },
-    theme: { mode: 'dark' },
-    tooltip: { theme: 'dark' }
-  });
-
-  const renderChart = (key, element, options) => {
-    if (!element || typeof ApexCharts === 'undefined') {
-      return;
-    }
-    destroyChart(key);
-    element.innerHTML = '';
-    chartInstances[key] = new ApexCharts(element, options);
-    chartInstances[key].render();
-  };
-
-  const buildMetrics = () => {
-    const participants = Array.isArray(registrationState.participants) ? registrationState.participants : [];
-    const registrations = (Array.isArray(registrationState.registrations) ? registrationState.registrations : [])
-      .filter((registration) => getRegistrationStatusValue(registration) !== 'DEL');
-    const categories = Array.isArray(registrationState.registrationCategories) ? registrationState.registrationCategories : [];
-    const styles = Array.isArray(registrationState.registrationDisciplines) ? registrationState.registrationDisciplines : [];
-    const categoriesById = new Map(categories.map((category) => [`${category.id}`, category]));
-    const stylesById = new Map(styles.map((style) => [`${style.id}`, style]));
-    const statusCounts = createRegistrationDashboardStatusCounts();
-
-    registrations.forEach((registration) => {
-      const matchingStatus = statusCounts.find((item) => item.code === `${registration?.status || ''}`);
-      if (matchingStatus) {
-        matchingStatus.count += 1;
-      }
-    });
-
-    return {
-      totalParticipants: participants.length,
-      totalRegistrations: registrations.length,
-      finance: buildRegistrationDashboardFinanceMetrics(registrations, categoriesById),
-      registrationsWithoutMusic: registrations.filter((registration) => !hasMusic(registration)).length,
-      status: statusCounts.reduce((summary, item) => {
-        summary[item.code] = item.count;
-        return summary;
-      }, {}),
-      categoryStyles: buildRegistrationCategoryStyleStatusEntries(registrations, {
-        categoriesById,
-        stylesById,
-        getCategoryId,
-        getStyleId,
-        language: getLanguage()
-      })
-    };
-  };
-
-  const renderStats = (metrics) => {
-    if (statElements.participants) statElements.participants.textContent = formatInteger(metrics.totalParticipants);
-    if (statElements.registrations) statElements.registrations.textContent = formatInteger(metrics.totalRegistrations);
-    if (statElements.registrationsWithoutMusic) statElements.registrationsWithoutMusic.textContent = formatInteger(metrics.registrationsWithoutMusic);
-    if (statElements.statusCre) statElements.statusCre.textContent = formatInteger(metrics.status.CRE);
-    if (statElements.statusPen) statElements.statusPen.textContent = formatInteger(metrics.status.PEN);
-    if (statElements.statusVal) statElements.statusVal.textContent = formatInteger(metrics.status.VAL);
-    if (statElements.statusRej) statElements.statusRej.textContent = formatInteger(metrics.status.REJ);
-    if (statElements.totalAmount) statElements.totalAmount.textContent = metrics.finance.totalAmount == null ? '—' : formatRegistrationCurrency(metrics.finance.totalAmount);
-    renderRegistrationFinanceBreakdown('schoolDashboardTotalBreakdown', metrics.finance);
-    if (statElements.paidAmount) statElements.paidAmount.textContent = formatRegistrationCurrency(metrics.finance.paidAmount);
-    if (statElements.paidAmountMeta) {
-      statElements.paidAmountMeta.textContent = `${formatInteger(metrics.finance.validatedPaymentsCount)} ${t('registration_payments_validated', 'Validated payments')}`;
-    }
-    if (statElements.pendingAmount) statElements.pendingAmount.textContent = metrics.finance.pendingAmount == null ? '—' : formatRegistrationCurrency(metrics.finance.pendingAmount);
-    if (statElements.pendingAmountMeta) {
-      statElements.pendingAmountMeta.textContent = `${formatInteger(metrics.finance.totalRegistrationsCount)} ${t('registration_dashboard_kpi_registrations', 'Registrations')}`;
-    }
-    if (statElements.pendingValidationPayments) {
-      statElements.pendingValidationPayments.textContent = formatInteger(metrics.finance.pendingValidationPaymentsCount);
-    }
-  };
-
-  const renderCharts = (metrics) => {
-    const ui = getUiColors();
-    const baseOptions = createBaseChartOptions(ui);
-    renderRegistrationDashboardCategoryStyleChart({
-      renderChart,
-      chartKey: 'categoryStyles',
-      element: chartElements.categoryStyles,
-      entries: metrics.categoryStyles,
-      baseOptions,
-      ui,
-      formatInteger
-    });
-  };
-
-  const renderDashboard = () => {
-    renderQueued = false;
-    const metrics = buildMetrics();
-    renderStats(metrics);
-    if (!isDashboardVisible()) {
-      needsChartRefresh = true;
-      return;
-    }
-    renderCharts(metrics);
-    needsChartRefresh = false;
-  };
-
-  const scheduleRender = () => {
-    if (renderQueued) {
-      return;
-    }
-    renderQueued = true;
-    window.requestAnimationFrame(renderDashboard);
-  };
-
-  window.addEventListener('registration:participants-updated', scheduleRender);
-  window.addEventListener('registration:school-registrations-updated', scheduleRender);
-  window.addEventListener('registration:payment-documents-updated', scheduleRender);
-  window.addEventListener('registration:extras-finance-updated', scheduleRender);
-  window.addEventListener('registration:config-updated', scheduleRender);
-  window.addEventListener('registration:panel-changed', (event) => {
-    if (event?.detail?.key !== 'dashboard') {
-      return;
-    }
-    if (!needsChartRefresh) {
       return;
     }
     window.setTimeout(scheduleRender, 0);
@@ -2571,34 +1831,28 @@ document.addEventListener('click', (event) => {
   }
 });
 
-async function fetchSchoolRecord(userId) {
-  if (registrationState.school) {
-    return registrationState.school;
-  }
-
-  if (!schoolLoadPromise) {
-    schoolLoadPromise = (async () => {
-      const res = await fetch(`${API_BASE_URL}/api/schools/${userId}`);
-      if (!res.ok) {
-        throw new Error(t('registration_school_load_error', 'Error loading school data.'));
-      }
-
+async function fetchSchoolRecord(userId, { force = false } = {}) {
+  const view = getActiveRegistrationView();
+  const scope = view?.capture();
+  const target = view?.state || registrationSharedState;
+  if (!force && String(target.school?.id) === String(userId)) return target.school;
+  const key = `${view?.key || 'shell'}:${scope || getRegistrationSessionKey()}:${userId}`;
+  if (force) registrationSchoolRequests.delete(key);
+  if (!registrationSchoolRequests.has(key)) {
+    const request = (async () => {
+      const res = await fetch(`${API_BASE_URL}/api/schools/${userId}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(t('registration_school_load_error', 'Error loading school data.'));
       const data = await res.json();
-      if (!data) {
-        throw new Error(t('registration_school_load_error', 'Error loading school data.'));
-      }
-
-      registrationState.school = data;
+      if ((view && !view.current(scope)) || registrationSchoolRequests.get(key) !== request) throw registrationStaleRequest();
+      if (!data) throw new Error(t('registration_school_load_error', 'Error loading school data.'));
+      target.school = data;
       return data;
     })();
+    registrationSchoolRequests.set(key, request);
   }
-
-  try {
-    return await schoolLoadPromise;
-  } catch (err) {
-    schoolLoadPromise = null;
-    throw err;
-  }
+  const request = registrationSchoolRequests.get(key);
+  try { return await request; }
+  finally { if (registrationSchoolRequests.get(key) === request) registrationSchoolRequests.delete(key); }
 }
 
 function initSchoolPasswordChange(user) {
@@ -2694,6 +1948,12 @@ function initSchoolPasswordChange(user) {
 }
 
 function initSchoolTab() {
+  const view = getRegistrationView('school');
+  if (view.initialized) return;
+  view.initialized = true;
+  const registrationState = view.state;
+  const fetch = bindRegistrationViewRequest(view, window.fetch);
+  const fetchSchoolRecord = bindRegistrationViewRequest(view, window.fetchSchoolRecord);
   const form = document.getElementById('schoolForm');
   if (!form) {
     return;
@@ -2767,8 +2027,11 @@ function initSchoolTab() {
   let schoolRecord = null;
 
   const loadSchool = async () => {
+    if (!view.active()) return;
+    const loadScope = view.capture();
     try {
-      schoolRecord = await fetchSchoolRecord(user.id);
+      schoolRecord = await fetchSchoolRecord(user.id, { force: true });
+      if (!view.current(loadScope)) return;
 
       const userType = String(schoolRecord.user_type || 'SCH').toUpperCase() === 'PAR' ? 'PAR' : 'SCH';
       if (elements.userTypeSchool) elements.userTypeSchool.checked = userType === 'SCH';
@@ -2793,6 +2056,8 @@ function initSchoolTab() {
         }
       }
     } catch (err) {
+      if (err?.name === 'AbortError') return;
+      if (!view.current(loadScope) || err.name === "AbortError") return;
       showMessageModal(err.message || t('registration_school_load_error', 'Error loading school data.'), t('error_title', 'Error'));
     }
   };
@@ -2846,6 +2111,7 @@ function initSchoolTab() {
         elements.alert.classList.remove('d-none');
       }
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_school_save_error', 'Error saving school data.'), t('error_title', 'Error'));
     } finally {
       elements.saveBtn.disabled = false;
@@ -2853,10 +2119,18 @@ function initSchoolTab() {
     }
   });
 
-  loadSchool();
+  registerRegistrationViewLoader('school', loadSchool);
 }
 
 function initParticipantsTab(role) {
+  const view = getRegistrationView('participants');
+  if (view.initialized) return;
+  view.initialized = true;
+  const registrationState = view.state;
+  const fetch = bindRegistrationViewRequest(view, window.fetch);
+  const fetchSchoolRecord = bindRegistrationViewRequest(view, window.fetchSchoolRecord);
+  const fetchEventSchools = bindRegistrationViewRequest(view, window.fetchEventSchools);
+  const fetchRegistrationParticipants = bindRegistrationViewRequest(view, window.fetchRegistrationParticipants);
   const tableBody = document.getElementById('participantsTable');
   const mobileCards = document.getElementById('participantsMobileCards');
   const countEl = document.getElementById('participantsCount');
@@ -3208,6 +2482,7 @@ function initParticipantsTab(role) {
       importWopState.eventId = eventId;
       renderImportWopParticipantsPreview();
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       importWopState.file = null;
       if (importWopElements.fileInput) importWopElements.fileInput.value = '';
       setImportWopParticipantsFeedback(error.message || t('registration_participants_import_wop_analyze_error', 'Error al analizar el archivo Excel.'));
@@ -3262,6 +2537,7 @@ function initParticipantsTab(role) {
         'success'
       );
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       setImportWopParticipantsFeedback(error.message || t('registration_participants_import_confirm_error', 'Error al importar participantes.'));
     } finally {
       importWopState.busy = null;
@@ -3326,6 +2602,7 @@ function initParticipantsTab(role) {
     try {
       return await res.json();
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       return null;
     }
   };
@@ -3492,6 +2769,7 @@ function initParticipantsTab(role) {
         link.remove();
       }
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       previewWindow?.close();
       const message = error?.message || t('registration_authorization_view_error', 'Error al abrir la autorización.');
       if (authorizationModalEl?.classList.contains('show')) {
@@ -3561,6 +2839,7 @@ function initParticipantsTab(role) {
       resetAuthorizationFileInput();
       setAuthorizationFeedback(t('registration_authorization_upload_success', 'Autorización subida correctamente.'), 'success');
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       await refreshActiveAuthorizationParticipant(participantId);
       resetAuthorizationFileInput();
       setAuthorizationFeedback(error?.message || t('registration_authorization_upload_error', 'Error al subir la autorización.'), 'danger');
@@ -3591,6 +2870,7 @@ function initParticipantsTab(role) {
       resetAuthorizationFileInput();
       setAuthorizationFeedback(t('registration_authorization_delete_success', 'Autorización eliminada correctamente.'), 'success');
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       await refreshActiveAuthorizationParticipant(participantId);
       setAuthorizationFeedback(error?.message || t('registration_authorization_delete_error', 'Error al eliminar la autorización.'), 'danger');
     } finally {
@@ -3905,6 +3185,7 @@ function initParticipantsTab(role) {
       importPreviewState.rawText = rawText;
       renderImportParticipantsPreview(data || {});
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       clearImportParticipantsPreview();
       showMessageModal(
         err.message || t('registration_participants_import_preview_error', 'Error al previsualizar la importacion.'),
@@ -4004,6 +3285,7 @@ function initParticipantsTab(role) {
         'success'
       );
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(
         err.message || t('registration_participants_import_confirm_error', 'Error al importar participantes.'),
         t('error_title', 'Error')
@@ -4118,6 +3400,7 @@ function initParticipantsTab(role) {
         const school = await fetchSchoolRecord(user.id);
         defaultCountry = school?.country || '';
       } catch (err) {
+      if (err?.name === 'AbortError') return;
         defaultCountry = '';
       }
     }
@@ -4629,11 +3912,17 @@ function initParticipantsTab(role) {
   };
 
   const loadParticipants = async () => {
+    if (!view.active()) return;
+    const loadScope = view.capture();
     try {
-      registrationState.participants = await fetchRegistrationParticipants(role === 'school' ? user.id : null);
+      const participants = await fetchRegistrationParticipants(role === 'school' ? user.id : null);
+      if (!view.current(loadScope)) return;
+      registrationState.participants = participants;
       notifyRegistrationParticipantsUpdate();
       renderParticipants();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
+      if (!view.current(loadScope) || err.name === "AbortError") return;
       showParticipantsError(err.message || t('registration_participants_load_error', 'Error loading participants.'));
     }
   };
@@ -4697,11 +3986,14 @@ function initParticipantsTab(role) {
   });
 
   const loadParticipantSchools = async () => {
+    if (!view.active()) return;
+    const loadScope = view.capture();
     if (!showSchoolColumn || !filterSchool) {
       return;
     }
     try {
       const schools = await fetchEventSchools();
+      if (!view.current(loadScope)) return;
       filterSchool.innerHTML = '<option value=""></option>';
       schools.forEach(school => {
         const option = document.createElement('option');
@@ -4710,6 +4002,8 @@ function initParticipantsTab(role) {
         filterSchool.appendChild(option);
       });
     } catch (err) {
+      if (err?.name === 'AbortError') return;
+      if (!view.current(loadScope) || err.name === "AbortError") return;
       // keep filters but skip blocking participants load
     }
   };
@@ -4801,6 +4095,7 @@ function initParticipantsTab(role) {
         await loadParticipants();
       }
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_participants_save_error', 'Error saving participant.'), t('error_title', 'Error'));
     } finally {
       if (elements.saveBtn) {
@@ -4853,6 +4148,7 @@ function initParticipantsTab(role) {
       deleteModal.hide();
       await loadParticipants();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_participants_delete_error', 'Error deleting participant.'), t('error_title', 'Error'));
     } finally {
       if (elements.confirmDeleteBtn) {
@@ -5123,6 +4419,7 @@ function initParticipantsTab(role) {
     try {
       await window.translationsReady;
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       // Ignore translation loading failures and keep current labels.
     }
     updateParticipantsAgeHeaderTooltip();
@@ -5152,8 +4449,7 @@ function initParticipantsTab(role) {
   updateParticipantsAgeHeaderTooltip();
   updateParticipantsFeeInfo();
   syncParticipantsGenderUi();
-  loadParticipantSchools();
-  loadParticipants();
+  registerRegistrationViewLoader('participants', () => Promise.all([loadParticipantSchools(), loadParticipants()]));
 }
 
 function getDateOnlyValue(dateValue) {
@@ -5514,161 +4810,13 @@ function getRegistrationParticipantsTotal(registration) {
   return 0;
 }
 
-function getRegistrationTotalAmountValue(registration, options = {}) {
-  if (options.useStoredTotalAmount) {
-    return normalizeRegistrationNumber(registration?.total_amount) ?? 0;
-  }
-
-  let category = null;
-  if (options.categoryById instanceof Map) {
-    category = options.categoryById.get(`${getRegistrationCategoryIdValue(registration)}`) || null;
-  }
-
-  const categoryPrice = normalizeRegistrationNumber(
-    category?.registration_price
-    ?? registration?.reg_category?.registration_price
-    ?? registration?.category?.registration_price
-    ?? registration?.registration_price
-  );
-  if (categoryPrice !== null) {
-    return categoryPrice * getRegistrationParticipantsTotal(registration);
-  }
-
-  const directAmount = normalizeRegistrationNumber(
-    registration?.total_amount
-    ?? registration?.totalAmount
-    ?? registration?.amount_total
-  );
-  return directAmount ?? 0;
-}
-
-function buildRegistrationFinanceMetrics(registrations, options = {}) {
-  const relevantRegistrations = (Array.isArray(registrations) ? registrations : []).filter((registration) => (
-    getRegistrationStatusValue(registration) !== 'DEL'
-    && (!options.validatedOnly || isRegistrationValidated(registration))
-  ));
-
-  const summary = relevantRegistrations.reduce((summary, registration) => {
-    const amount = getRegistrationTotalAmountValue(registration, options);
-    const hasPayment = isRegistrationFlagEnabled(registration?.has_payment);
-    const isValidated = isRegistrationFlagEnabled(registration?.payment_validated);
-
-    summary.totalRegistrationsCount += 1;
-    summary.totalAmount += amount;
-    if (isRegistrationValidated(registration)) {
-      summary.validatedAmount += amount;
-      summary.validatedRegistrationsCount += 1;
-    } else {
-      summary.unvalidatedAmount += amount;
-      summary.unvalidatedRegistrationsCount += 1;
-    }
-
-    if (isValidated) {
-      summary.paidAmount += amount;
-      summary.paidRegistrationsCount += 1;
-    } else {
-      summary.pendingAmount += amount;
-      summary.pendingRegistrationsCount += 1;
-    }
-
-    if (hasPayment && !isValidated) {
-      summary.pendingValidationPaymentsCount += 1;
-    }
-
-    return summary;
-  }, {
-    totalRegistrationsCount: 0,
-    totalAmount: 0,
-    validatedAmount: 0,
-    unvalidatedAmount: 0,
-    validatedRegistrationsCount: 0,
-    unvalidatedRegistrationsCount: 0,
-    paidAmount: 0,
-    paidRegistrationsCount: 0,
-    pendingAmount: 0,
-    pendingRegistrationsCount: 0,
-    pendingValidationPaymentsCount: 0,
-    paidRatio: 0
-  });
-
-  summary.paidRatio = summary.totalAmount > 0 ? summary.paidAmount / summary.totalAmount : 0;
-  return summary;
-}
-
-function renderRegistrationFinanceBreakdown(elementId, metrics) {
-  const element = document.getElementById(elementId);
-  if (!element) return;
-  const rows = [
-    ['registration_finance_validated', 'Validated', metrics.validatedAmount, metrics.validatedRegistrationsCount],
-    ['registration_finance_unvalidated', 'Unvalidated', metrics.unvalidatedAmount, metrics.unvalidatedRegistrationsCount]
-  ];
-  if (metrics.validatedExtrasAmount != null && metrics.validatedExtrasAmount !== 0) {
-    rows.push(['extras_validated_extras_amount', 'Validated extras', metrics.validatedExtrasAmount]);
-  }
-  if (metrics.effectiveDiscountAmount != null && metrics.effectiveDiscountAmount !== 0) {
-    rows.push(['extras_effective_discount_amount', 'Effective discount', -metrics.effectiveDiscountAmount]);
-  }
-  element.replaceChildren(...rows.map(([key, fallback, amount, count]) => {
-    const row = document.createElement('div');
-    const label = document.createElement('dt');
-    label.textContent = `${t(key, fallback)}${count == null ? '' : ` (${count})`}`;
-    const value = document.createElement('dd');
-    value.textContent = amount == null ? '—' : formatRegistrationCurrency(amount);
-    row.append(label, value);
-    return row;
-  }));
-}
-
-function buildRegistrationDashboardFinanceMetrics(registrations, categoryById) {
-  const activeRegistrations = (Array.isArray(registrations) ? registrations : [])
-    .filter((registration) => getRegistrationStatusValue(registration) !== 'DEL');
-  const registrationFinance = buildRegistrationFinanceMetrics(activeRegistrations, {
-    categoryById,
-    useStoredTotalAmount: true
-  });
-  const registeredParticipantsCount = getRegistrationFeeParticipantsCount(activeRegistrations, categoryById);
-  const { totalFee } = buildRegistrationFeeMetrics(activeRegistrations, categoryById, { validatedOnly: false });
-  const validatedFee = buildRegistrationFeeMetrics(activeRegistrations, categoryById).totalFee;
-  // Shared participant/school fees belong to validated rows first; only add the increment for the rest.
-  const unvalidatedAmount = registrationFinance.unvalidatedAmount + totalFee - validatedFee;
-  const paymentRows = (Array.isArray(registrationState.paymentDocuments) ? registrationState.paymentDocuments : [])
-    .filter((row) => `${row?.payment_type ?? ''}`.trim().toUpperCase() === 'PAY');
-  const validatedPayments = paymentRows.filter((row) => `${row?.status ?? ''}`.trim().toUpperCase() === 'VAL');
-  const pendingValidationPayments = paymentRows.filter((row) => {
-    const status = `${row?.status ?? ''}`.trim().toUpperCase();
-    return status === 'PEN' || status === 'REJ';
-  });
-  const paidAmount = validatedPayments.reduce(
-    (sum, row) => sum + (normalizeRegistrationNumber(row?.amount) ?? 0),
-    0
-  );
-  const extrasSummary = window.RegistrationExtras?.getFinanceSummary();
-  const extrasEnabled = window.RegistrationExtras?.enabled() === true;
-  // The account summary includes PEN and VAL, without fees. Add only the remaining states and fees.
-  const confirmedAmount = buildRegistrationFinanceMetrics(activeRegistrations.filter(registration =>
-    ['PEN', 'VAL'].includes(getRegistrationStatusValue(registration))), { useStoredTotalAmount: true }).totalAmount;
-  const totalAmount = extrasEnabled
-    ? (extrasSummary ? extrasSummary.total_amount + registrationFinance.totalAmount - confirmedAmount + totalFee : null)
-    : totalFee + registrationFinance.totalAmount;
-
-  return {
-    totalAmount,
-    validatedAmount: registrationFinance.validatedAmount + validatedFee,
-    unvalidatedAmount,
-    validatedExtrasAmount: extrasEnabled ? extrasSummary?.validated_extras_amount : undefined,
-    effectiveDiscountAmount: extrasEnabled ? extrasSummary?.effective_discount_amount : undefined,
-    validatedRegistrationsCount: registrationFinance.validatedRegistrationsCount,
-    unvalidatedRegistrationsCount: registrationFinance.unvalidatedRegistrationsCount,
-    paidAmount,
-    pendingAmount: totalAmount == null ? null : totalAmount - paidAmount,
-    pendingValidationPaymentsCount: pendingValidationPayments.length,
-    registeredParticipantsCount,
-    totalRegistrationsCount: registrationFinance.totalRegistrationsCount,
-    validatedPaymentsCount: validatedPayments.length
-  };
-}
-
 function initSchoolsTab() {
+  const view = getRegistrationView('schools');
+  if (view.initialized) return;
+  view.initialized = true;
+  const registrationState = view.state;
+  const fetch = bindRegistrationViewRequest(view, window.fetch);
+  const fetchEventSchools = bindRegistrationViewRequest(view, window.fetchEventSchools);
   const filterForm = document.getElementById('schoolsFilters');
   const tableBody = document.getElementById('schoolsTable');
   const mobileCards = document.getElementById('schoolsMobileCards');
@@ -6068,12 +5216,17 @@ function initSchoolsTab() {
   };
 
   const loadSchools = async () => {
+    if (!view.active()) return;
+    const loadScope = view.capture();
     try {
       await fetchEventSchools();
+      if (!view.current(loadScope)) return;
       updateCountryOptions(registrationState.schools);
       applyFilters();
       notifyRegistrationSchoolsUpdate({ financeChanged: false });
     } catch (err) {
+      if (err?.name === 'AbortError') return;
+      if (!view.current(loadScope) || err.name === "AbortError") return;
       showSchoolsError(err.message || t('schools_load_error', 'Error loading schools.'));
     }
   };
@@ -6095,8 +5248,8 @@ function initSchoolsTab() {
     if (detailElements.phone) detailElements.phone.value = school?.phone || '';
     if (detailElements.representative) detailElements.representative.value = school?.representative || '';
     if (detailElements.document) detailElements.document.value = school?.document || '';
-    window.dispatchEvent(new CustomEvent('registration:account-opened', { detail: { account: school } }));
     detailModal.show();
+    window.dispatchEvent(new CustomEvent('registration:account-opened', { detail: { account: school } }));
   };
 
   if (canResetSchoolPassword && resetPasswordBtn && resetPasswordModal) {
@@ -6142,6 +5295,7 @@ function initSchoolsTab() {
           variant: 'success'
         };
       } catch (err) {
+      if (err?.name === 'AbortError') return;
         resetPasswordFeedback = {
           message: err.message || t('schools_reset_password_error', 'No se ha podido restablecer la contraseña.'),
           title: t('error_title', 'Error'),
@@ -6236,7 +5390,7 @@ function initSchoolsTab() {
     schoolsLanguageObserver.disconnect();
   });
 
-  loadSchools();
+  registerRegistrationViewLoader('schools', loadSchools);
 }
 
 function getSyncroStatusBadgeInfo(status) {
@@ -6549,6 +5703,8 @@ function showEventSyncBeforeDeadlineModal() {
 }
 
 async function runEventSyncAction(syncTarget) {
+  const view = getActiveRegistrationView();
+  const scope = view?.capture();
   if (isEventRegistrationStillOpen()) {
     const confirmed = await showEventSyncBeforeDeadlineModal();
     if (!confirmed) return;
@@ -6593,6 +5749,7 @@ async function runEventSyncAction(syncTarget) {
       throw new Error(data?.error || t('event_sync_error_default', 'Error performing synchronization.'));
     }
 
+    if (!view?.current(scope)) return;
     await Promise.allSettled([
       fetchRegistrationCategories({ force: true }),
       fetchRegistrationStyles({ force: true }),
@@ -6600,6 +5757,7 @@ async function runEventSyncAction(syncTarget) {
       fetchOrganizerRegistrationsForEvent()
     ]);
 
+    if (!view?.current(scope)) return;
     notifyRegistrationConfigUpdate();
     notifyRegistrationSchoolsUpdate();
     notifyOrganizerRegistrationsUpdate();
@@ -6611,6 +5769,7 @@ async function runEventSyncAction(syncTarget) {
       'success'
     );
   } catch (error) {
+    if (!view?.current(scope) || error.name === 'AbortError') return;
     showMessageModal(
       error?.message || t('event_sync_error_default', 'Error performing synchronization.'),
       t('error_title', 'Error')
@@ -6626,6 +5785,14 @@ async function runEventSyncAction(syncTarget) {
 }
 
 function initEventSyncTab() {
+  const view = getRegistrationView('event-sync');
+  if (view.initialized) return;
+  view.initialized = true;
+  const registrationState = view.state;
+  const fetchEventSchools = bindRegistrationViewRequest(view, window.fetchEventSchools);
+  const fetchRegistrationCategories = bindRegistrationViewRequest(view, window.fetchRegistrationCategories);
+  const fetchRegistrationStyles = bindRegistrationViewRequest(view, window.fetchRegistrationStyles);
+  const fetchOrganizerRegistrationsForEvent = bindRegistrationViewRequest(view, window.fetchOrganizerRegistrationsForEvent);
   const categoriesEl = document.getElementById('eventSyncCategoriesSummary');
   const stylesEl = document.getElementById('eventSyncStylesSummary');
   const schoolsEl = document.getElementById('eventSyncSchoolsSummary');
@@ -6676,12 +5843,15 @@ function initEventSyncTab() {
   };
 
   const loadAll = async () => {
+    if (!view.active()) return;
+    const loadScope = view.capture();
     await Promise.allSettled([
       fetchRegistrationCategories(),
       fetchRegistrationStyles(),
-      fetchEventSchools()
+      fetchEventSchools(),
+      fetchOrganizerRegistrationsForEvent()
     ]);
-    renderAll();
+    if (view.current(loadScope)) renderAll();
   };
 
   window.addEventListener('registration:config-updated', renderAll);
@@ -6705,7 +5875,7 @@ function initEventSyncTab() {
     await runEventSyncAction('registrations');
   });
 
-  loadAll();
+  registerRegistrationViewLoader('event-sync', loadAll);
 }
 
 function createRegistrationCategoryPriceRanges(category, {
@@ -6759,6 +5929,12 @@ function createRegistrationCategoryPriceRanges(category, {
 }
 
 function initRegistrationCategoriesTab() {
+  const view = getRegistrationView('registration-categories');
+  if (view.initialized) return;
+  view.initialized = true;
+  const registrationState = view.state;
+  const fetch = bindRegistrationViewRequest(view, window.fetch);
+  const fetchRegistrationCategories = bindRegistrationViewRequest(view, window.fetchRegistrationCategories);
   const tableBody = document.getElementById('registrationCategoriesTable');
   const mobileCards = document.getElementById('registrationCategoriesMobileCards');
   const emptyEl = document.getElementById('registrationCategoriesEmpty');
@@ -7015,6 +6191,7 @@ function initRegistrationCategoriesTab() {
       const data = await response.json();
       return data?.error || data?.message || fallbackMessage;
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       return fallbackMessage;
     }
   };
@@ -7118,6 +6295,7 @@ function initRegistrationCategoriesTab() {
     renderCategoryPrices();
     pricesModal.show();
     try { await loadCategoryPrices(); } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_category_prices_load_error', 'Error loading category prices.'), t('error_title', 'Error'));
     }
   };
@@ -7155,6 +6333,7 @@ function initRegistrationCategoriesTab() {
       resetCategoryPriceForm();
       await loadCategoryPrices();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_category_prices_save_error', 'Error saving category price.'), t('error_title', 'Error'));
     } finally {
       categoryOperationPending = false;
@@ -7176,6 +6355,7 @@ function initRegistrationCategoriesTab() {
       categoryPricesChanged = true;
       await loadCategoryPrices();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_category_prices_delete_error', 'Error deleting category price.'), t('error_title', 'Error'));
     } finally {
       categoryOperationPending = false;
@@ -7529,11 +6709,16 @@ function initRegistrationCategoriesTab() {
   };
 
   const loadCategories = async ({ force = false } = {}) => {
+    if (!view.active()) return;
+    const loadScope = view.capture();
     try {
       await fetchRegistrationCategories({ force });
+      if (!view.current(loadScope)) return;
       notifyRegistrationConfigUpdate({ financeChanged: force });
       renderCategories();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
+      if (!view.current(loadScope) || err.name === "AbortError") return;
       showCategoriesError(err.message || t('registration_categories_load_error', 'Error loading categories.'));
     }
   };
@@ -7613,6 +6798,7 @@ function initRegistrationCategoriesTab() {
       notifyRegistrationConfigUpdate();
       renderCategories();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_categories_save_error', 'Error saving category.'), t('error_title', 'Error'));
     } finally {
       categoryOperationPending = false;
@@ -7663,6 +6849,7 @@ function initRegistrationCategoriesTab() {
       notifyRegistrationConfigUpdate();
       renderCategories();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_categories_delete_error', 'Error deleting category.'), t('error_title', 'Error'));
     } finally {
       categoryOperationPending = false;
@@ -7791,10 +6978,16 @@ function initRegistrationCategoriesTab() {
   });
 
   syncCategoryRequiredFields();
-  loadCategories();
+  registerRegistrationViewLoader('registration-categories', loadCategories);
 }
 
 function initRegistrationDisciplinesTab() {
+  const view = getRegistrationView('registration-disciplines');
+  if (view.initialized) return;
+  view.initialized = true;
+  const registrationState = view.state;
+  const fetch = bindRegistrationViewRequest(view, window.fetch);
+  const fetchRegistrationStyles = bindRegistrationViewRequest(view, window.fetchRegistrationStyles);
   const listEl = document.getElementById('list-registration-disciplines');
   const countEl = document.getElementById('count-registration-disciplines');
   const inputEl = document.getElementById('input-registration-disciplines');
@@ -7956,6 +7149,7 @@ function initRegistrationDisciplinesTab() {
             renderDisciplines();
             notifyRegistrationConfigUpdate();
           } catch (err) {
+      if (err?.name === 'AbortError') return;
             console.error('Unexpected reorder error:', err);
           }
         }
@@ -7976,11 +7170,16 @@ function initRegistrationDisciplinesTab() {
   };
 
   const loadDisciplines = async () => {
+    if (!view.active()) return;
+    const loadScope = view.capture();
     try {
       await fetchRegistrationStyles();
+      if (!view.current(loadScope)) return;
       renderDisciplines();
       notifyRegistrationConfigUpdate({ financeChanged: false });
     } catch (err) {
+      if (err?.name === 'AbortError') return;
+      if (!view.current(loadScope) || err.name === "AbortError") return;
       showDisciplinesError(err.message || t('registration_disciplines_load_error', 'Error loading disciplines.'));
     }
   };
@@ -8035,6 +7234,7 @@ function initRegistrationDisciplinesTab() {
       renderDisciplines();
       notifyRegistrationConfigUpdate();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_disciplines_save_error', 'Error saving discipline.'), t('error_title', 'Error'));
     } finally {
       addBtn.disabled = false;
@@ -8088,6 +7288,7 @@ function initRegistrationDisciplinesTab() {
       renderDisciplines();
       notifyRegistrationConfigUpdate();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_disciplines_save_error', 'Error saving discipline.'), t('error_title', 'Error'));
     } finally {
       editSaveBtn.disabled = false;
@@ -8125,6 +7326,7 @@ function initRegistrationDisciplinesTab() {
       renderDisciplines();
       notifyRegistrationConfigUpdate();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_disciplines_delete_error', 'Error deleting discipline.'), t('error_title', 'Error'));
     } finally {
       if (elements.confirmDeleteBtn) {
@@ -8156,7 +7358,7 @@ function initRegistrationDisciplinesTab() {
     disciplinesTooltipInstances = disposeTooltipInstances(disciplinesTooltipInstances);
   });
 
-  loadDisciplines();
+  registerRegistrationViewLoader('registration-disciplines', loadDisciplines);
 }
 
 function createRegistrationMobileCard(options = {}) {
@@ -8437,6 +7639,15 @@ function buildOrganizerRegistrationCategoryGroups(registrations, categoryById) {
 }
 
 function initOrganizerRegistrationsTab() {
+  const view = getRegistrationView('org-registrations');
+  if (view.initialized) return;
+  view.initialized = true;
+  const registrationState = view.state;
+  const fetch = bindRegistrationViewRequest(view, window.fetch);
+  const fetchEventSchools = bindRegistrationViewRequest(view, window.fetchEventSchools);
+  const fetchRegistrationCategories = bindRegistrationViewRequest(view, window.fetchRegistrationCategories);
+  const fetchRegistrationStyles = bindRegistrationViewRequest(view, window.fetchRegistrationStyles);
+  const fetchOrganizerRegistrationsForEvent = bindRegistrationViewRequest(view, window.fetchOrganizerRegistrationsForEvent);
   const tableBody = document.getElementById('orgRegistrationsTable');
   const mobileCards = document.getElementById('orgRegistrationsMobileCards');
   const emptyEl = document.getElementById('orgRegistrationsEmpty');
@@ -8563,8 +7774,12 @@ function initOrganizerRegistrationsTab() {
   };
 
   const loadRegistrationConfig = async () => {
+    if (!view.active()) return;
+    const loadScope = view.capture();
     const categories = await ensureRegistrationCategories();
+    if (!view.current(loadScope)) return;
     const styles = await ensureRegistrationStyles();
+    if (!view.current(loadScope)) return;
     const orderedStyles = [...styles].sort((a, b) => (a.position ?? 9999) - (b.position ?? 9999));
 
     categoryById = new Map(categories.map(item => [`${item.id}`, item]));
@@ -8589,8 +7804,11 @@ function initOrganizerRegistrationsTab() {
   let schoolFilterSelect = null;
 
   const loadSchools = async () => {
+    if (!view.active()) return;
+    const loadScope = view.capture();
     try {
       const schools = await fetchEventSchools();
+      if (!view.current(loadScope)) return;
       filterSchool.innerHTML = '<option value=""></option>';
       schools.forEach(school => {
         const option = document.createElement('option');
@@ -8608,6 +7826,8 @@ function initOrganizerRegistrationsTab() {
         });
       }
     } catch (err) {
+      if (err?.name === 'AbortError') return;
+      if (!view.current(loadScope) || err.name === "AbortError") return;
       // keep filters but allow list to load
     }
   };
@@ -8642,6 +7862,7 @@ function initOrganizerRegistrationsTab() {
     try {
       return await res.json();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       return null;
     }
   };
@@ -8795,7 +8016,7 @@ function initOrganizerRegistrationsTab() {
     if (!registrationId) return;
     const url = getMusicDownloadUrl(registrationId);
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) {
         const errorData = await safeJson(res);
         const message = errorData?.error || t('registration_audio_download_error', 'Error downloading audio.');
@@ -8810,6 +8031,7 @@ function initOrganizerRegistrationsTab() {
       const fallbackName = audioElements.name?.textContent || '';
       openActionUrl(data.url, { download: true, filename: fallbackName || 'audio' });
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_audio_download_error', 'Error downloading audio.'), t('error_title', 'Error'));
     }
   };
@@ -8836,7 +8058,7 @@ function initOrganizerRegistrationsTab() {
     resetAudioInfo();
     try {
       const url = getMusicUrl(registrationId);
-      const res = await fetch(url);
+      const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) {
         if (res.status === 404) {
           return;
@@ -8851,6 +8073,7 @@ function initOrganizerRegistrationsTab() {
       }
       setAudioInfo(data, registrationId);
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_audio_load_error', 'Error loading audio.'), t('error_title', 'Error'));
     }
   };
@@ -8892,6 +8115,7 @@ function initOrganizerRegistrationsTab() {
             message = data.error;
           }
         } catch (err) {
+      if (err?.name === 'AbortError') return;
           // ignore
         }
         throw new Error(message);
@@ -8899,6 +8123,7 @@ function initOrganizerRegistrationsTab() {
       validateModal.hide();
       await loadRegistrations();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('org_registrations_validate_error', 'Error validating registration.'), t('error_title', 'Error'));
     } finally {
       if (validationElements.validateConfirmBtn) {
@@ -8938,6 +8163,7 @@ function initOrganizerRegistrationsTab() {
             message = data.error;
           }
         } catch (err) {
+      if (err?.name === 'AbortError') return;
           // ignore
         }
         throw new Error(message);
@@ -8945,6 +8171,7 @@ function initOrganizerRegistrationsTab() {
       rejectModal.hide();
       await loadRegistrations();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('org_registrations_reject_error_request', 'Error rejecting registration.'), t('error_title', 'Error'));
     } finally {
       if (validationElements.rejectConfirmBtn) {
@@ -9264,13 +8491,14 @@ function initOrganizerRegistrationsTab() {
       ? `${API_BASE_URL}/api/registrations/${registrationId}?${params.toString()}`
       : `${API_BASE_URL}/api/registrations/${registrationId}`;
 
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) {
       return null;
     }
     try {
       return await res.json();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       return null;
     }
   };
@@ -9297,6 +8525,7 @@ function initOrganizerRegistrationsTab() {
     try {
       await loadRegistrationConfig();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('org_registrations_load_error', 'Error loading registrations.'), t('error_title', 'Error'));
       return;
     }
@@ -9420,6 +8649,7 @@ function initOrganizerRegistrationsTab() {
       const refreshedRegistration = registrationState.organizerRegistrations.find(item => `${item.id}` === `${registrationId}`) || detailRegistration;
       await fillRegistrationDetailsModal(refreshedRegistration);
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_audio_validate_error', 'Error validating music.'), t('error_title', 'Error'));
     } finally {
       if (audioElements.validateBtn) {
@@ -9435,6 +8665,7 @@ function initOrganizerRegistrationsTab() {
     try {
       await loadRegistrationConfig();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('org_registrations_load_error', 'Error loading registrations.'), t('error_title', 'Error'));
       return;
     }
@@ -9805,15 +9036,20 @@ function initOrganizerRegistrationsTab() {
 
   let registrationsLoaded = false;
   const loadRegistrations = async () => {
+    if (!view.active()) return;
+    const loadScope = view.capture();
     try {
       const previous = JSON.stringify(registrationState.organizerRegistrations);
       await fetchOrganizerRegistrationsForEvent();
+      if (!view.current(loadScope)) return;
       notifyOrganizerRegistrationsUpdate({
         financeChanged: registrationsLoaded && previous !== JSON.stringify(registrationState.organizerRegistrations)
       });
       registrationsLoaded = true;
       renderRegistrations();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
+      if (!view.current(loadScope) || err.name === "AbortError") return;
       showRegistrationsError(err.message || t('org_registrations_load_error', 'Error loading registrations.'));
     }
   };
@@ -9869,6 +9105,7 @@ function initOrganizerRegistrationsTab() {
   }
 
   const handleConfigUpdate = () => {
+    if (!view.active()) return;
     loadRegistrationConfig()
       .then(renderRegistrations)
       .catch(() => {});
@@ -9977,9 +9214,11 @@ function initOrganizerRegistrationsTab() {
 
   updateMembersAgeHeaderTooltip();
   syncMembersGenderUi();
-  Promise.resolve()
-    .then(loadRegistrationConfig)
-    .then(loadSchools)
-    .then(loadRegistrations)
-    .catch(() => loadRegistrations());
+  registerRegistrationViewLoader('org-registrations', async () => {
+    registrationsLoaded = false;
+    const scope = view.capture();
+    window.RegistrationQuotaAvailability?.init();
+    await Promise.allSettled([loadRegistrationConfig(), loadSchools()]);
+    if (view.current(scope)) await loadRegistrations();
+  });
 }

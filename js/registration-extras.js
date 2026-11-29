@@ -4,7 +4,6 @@ window.RegistrationExtras = (() => {
   'use strict';
   const state = {
     role: '', eventKey: '', featureOn: false, initialized: false, generation: 0,
-    summaries: new Map(), summaryIds: null, financeError: '', financeSerial: 0,
     account: null, accountTab: 'bookings', accountSummary: null, accountSerial: 0,
     contexts: new Map(), dialog: null, dialogVersion: 0
   };
@@ -47,6 +46,8 @@ window.RegistrationExtras = (() => {
   async function request(path, { method = 'GET', body, query } = {}) {
     if (!enabled()) throw new Error(text('unavailable'));
     const generation = state.generation;
+    const view = getActiveRegistrationView();
+    const scope = view?.capture();
     // Use the existing bearer-token helper; it adds numeric X-Event-Id only for admins.
     const params = new URLSearchParams();
     Object.entries(query || {}).forEach(([key, value]) => {
@@ -54,7 +55,7 @@ window.RegistrationExtras = (() => {
     });
     const suffix = params.size ? `?${params}` : '';
     const options = { method };
-    if (method === 'GET' && /\/(?:summary|finance-summary)$/.test(path)) options.cache = 'no-store';
+    if (method === 'GET') options.cache = 'no-store';
     if (body !== undefined) {
       options.headers = { 'Content-Type': 'application/json' };
       options.body = JSON.stringify(body);
@@ -62,6 +63,7 @@ window.RegistrationExtras = (() => {
     const response = await lumoraApiFetch(`/api/extras${path}${suffix}`, options, { auth: 'required', eventContext: 'current' });
     let data;
     try { data = await response.json(); } catch { data = null; }
+    if (view && !view.current(scope)) throw registrationStaleRequest();
     if (!sameEvent(generation)) throw new Error(text('event_changed'));
     if (!response.ok) {
       const error = new Error(data?.error || t(`extras_error_${response.status}`, text('request_error')));
@@ -89,80 +91,14 @@ window.RegistrationExtras = (() => {
     if (!summary || moneyFields.some(key => !Number.isFinite(Number(summary[key])) || summary[key] == null)) throw new Error(text('invalid_response'));
     return summary;
   }
-  function getFinanceSummary(accountId = null) {
-    if (!enabled()) return null;
-    let rows;
-    if (!admin()) rows = [state.summaries.get('self')];
-    else if (accountId != null) rows = [state.summaries.get(String(accountId))];
-    else {
-      if (!state.summaryIds) return null;
-      rows = state.summaryIds.map(key => state.summaries.get(key));
-    }
-    if (rows.some(row => !row)) return null;
-    // Convert once at the boundary. Never add extras to API total_amount again.
-    return Object.fromEntries(moneyFields.map(key => [key, rows.reduce((sum, row) => sum + Math.round(Number(row[key] || 0) * 100), 0)]));
-  }
-  function notifyFinance() {
-    window.dispatchEvent(new CustomEvent('registration:extras-finance-updated'));
-  }
-  const financeVisible = () => ['payments', 'dashboard'].includes(registrationNavigationState.activeKey);
-  const accountVisible = () => state.account && document.getElementById('schoolDetailsModal')?.classList.contains('show');
+  const accountVisible = () => state.account && registrationNavigationState.activeKey === 'schools' && document.getElementById('schoolDetailsModal')?.classList.contains('show');
   const accountSummaryVisible = () => accountVisible() && state.accountTab === 'summary';
-
-  async function refreshFinance() {
-    if (!enabled() || !financeVisible()) return;
-    const generation = state.generation, serial = ++state.financeSerial;
-    state.summaries.clear(); state.summaryIds = null; state.financeError = '';
-    notifyFinance(); renderFinance();
-    try {
-      // Each consumer tab entry gets a fresh response. Payment filters use only this response.
-      const data = await request(admin() ? '/admin/finance-summary' : summaryPath());
-      if (!sameEvent(generation) || serial !== state.financeSerial) return;
-      if (admin()) {
-        if (String(data?.event_id) !== state.eventKey || !Array.isArray(data.accounts)) throw new Error(text('invalid_response'));
-        const summaries = new Map();
-        for (const account of data.accounts) {
-          const key = String(id(account.registration_school_id));
-          if (summaries.has(key)) throw new Error(text('invalid_response'));
-          summaries.set(key, checkedSummary(account));
-        }
-        state.summaries = summaries;
-        state.summaryIds = [...summaries.keys()];
-      } else state.summaries.set('self', checkedSummary(data));
-    } catch (error) {
-      if (!sameEvent(generation) || serial !== state.financeSerial) return;
-      state.financeError = error.message;
-    } finally {
-      if (sameEvent(generation) && serial === state.financeSerial) { notifyFinance(); renderFinance(); }
-    }
-  }
 
   function summaryMarkup(summary, cents = false) {
     if (!summary) return '';
     return `<dl class="extras-finance-grid mb-0">${['registrations_amount', 'validated_extras_amount', 'gross_amount', 'effective_discount_amount', 'total_amount'].map(key =>
       fieldLabel(text(key), html(money(Number(summary[key]) / (cents ? 100 : 1))))).join('')}</dl>`;
   }
-  function renderFinance() {
-    const mount = document.getElementById('registrationExtrasFinance');
-    if (!mount || !enabled() || registrationNavigationState.activeKey !== 'payments') return;
-    mount.classList.remove('d-none');
-    let card = mount.querySelector('[data-extras-finance-summary]');
-    if (!card) {
-      mount.innerHTML = `<div class="lm-card lm-card-body" data-extras-finance-summary></div>${!admin() ? '<div class="lm-card lm-card-body mt-3" data-extras-discount></div>' : ''}`;
-      card = mount.querySelector('[data-extras-finance-summary]');
-      if (!admin()) loadDiscount(mount.querySelector('[data-extras-discount]'));
-    }
-    const filter = document.getElementById('registrationPaymentsSharedSchoolFilter')?.value || '';
-    const selectedId = filter.startsWith('id:') ? filter.slice(3) : filter ? '__unresolved__' : null;
-    const summary = getFinanceSummary(selectedId);
-    const error = state.financeError;
-    card.innerHTML = error
-      ? notice(error) + button('finance-retry', text('retry'))
-      : summary ? summaryMarkup(summary, true) : state.summaryIds != null || selectedId === '__unresolved__' ? notice(text('unavailable'), 'warning') : loading();
-    // Payments owns the fee and registration breakdowns. Extras must not change
-    // their visibility according to summary availability or response order.
-  }
-
   async function loadDiscount(mount, accountId = null) {
     if (!mount || !enabled()) return;
     const generation = state.generation;
@@ -177,6 +113,7 @@ window.RegistrationExtras = (() => {
         `<form data-extras-discount-form class="extras-discount-form"><div><label class="form-label" for="extras-code-${accountId ?? 'self'}">${html(text('promo_code'))}</label><input class="form-control lm-input" id="extras-code-${accountId ?? 'self'}" name="code" required autocomplete="off"></div><button class="btn btn-primary" type="submit">${html(text('apply'))}</button></form>`;
       mount.innerHTML = `<h3 class="h6">${html(text('discount'))}</h3><div data-extras-feedback></div>${application}`;
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       if (sameEvent(generation) && mount.dataset.version === version) mount.innerHTML = notice(error.message) + button('discount-retry', text('retry'));
     }
   }
@@ -209,6 +146,7 @@ window.RegistrationExtras = (() => {
       ctx.summaryData = { ...data, workshops: data.workshops.filter(item => item.ws_type === 'WS'), galas: data.workshops.filter(item => item.ws_type === 'GA') };
       renderValidatedSummary(ctx);
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       if (sameEvent(generation) && serial === ctx.request) {
         list.innerHTML = notice(error.message) + button('refresh', text('retry'));
         ctx.mount.querySelector('[data-summary-results]').textContent = '';
@@ -258,6 +196,11 @@ window.RegistrationExtras = (() => {
     });
   }
 
+  const contextVisible = ctx => ctx?.accountId != null
+    ? registrationNavigationState.activeKey === 'schools' && ctx.mount.isConnected
+      && String(ctx.accountId) === String(state.account?.id)
+    : ctx?.mount?.id === registrationNavigationState.activeKey;
+
   function createContext(mount, resource, accountId = null) {
     const ctx = { mount, resource, accountId, rows: [], page: 1, pageSize: 20, filters: {}, pagination: null, request: 0 };
     state.contexts.set(mount, ctx);
@@ -293,6 +236,10 @@ window.RegistrationExtras = (() => {
     return `<form data-extras-filters class="extras-filters extras-filters--compact mb-3">${fields}<div class="extras-actions align-self-end"><button type="submit" class="btn btn-primary btn-sm">${html(text('filter'))}</button>${button('clear-filters', text('clear'), '', 'outline-secondary')}</div></form>`;
   }
   async function loadContext(ctx) {
+    if (!contextVisible(ctx)) return;
+    const view = getActiveRegistrationView();
+    const scope = view?.capture();
+    const current = () => contextVisible(ctx) && view?.current(scope);
     if (ctx.resource === 'validated-summary') return loadValidatedSummary(ctx);
     if (!enabled()) return;
     const generation = state.generation;
@@ -304,15 +251,16 @@ window.RegistrationExtras = (() => {
     try {
       if (ctx.resource === 'bookings' && admin() && ctx.accountId == null && !registrationState.schools.length) {
         await fetchEventSchools();
-        if (!sameEvent(generation) || serial !== ctx.request) return;
+        if (!sameEvent(generation) || serial !== ctx.request || !current()) return;
         const form = ctx.mount.querySelector('[data-extras-filters]');
         if (form) form.outerHTML = bookingFilters(ctx);
       }
       const data = ctx.resource === 'bookings' ? await loadAccountBookings(ctx.filters, resourcePath('bookings', ctx.accountId)).then(data => ({ data })) : await request(resourcePath(ctx.resource, ctx.accountId));
-      if (!sameEvent(generation) || serial !== ctx.request) return;
+      if (!sameEvent(generation) || serial !== ctx.request || !current()) return;
       if (ctx.resource === 'packs') {
-        const workshops = [...state.contexts.values()].find(context => context.resource === 'workshops')?.rows;
-        ctx.allWorkshopIds = workshops?.length ? workshops.map(workshop => Number(workshop.id)) : null;
+        const workshops = await request('/admin/workshops');
+        if (!current() || serial !== ctx.request) return;
+        ctx.allWorkshopIds = workshops.map(workshop => Number(workshop.id));
       }
       ctx.rows = ctx.resource === 'bookings' ? data?.data : data;
       if (!Array.isArray(ctx.rows)) throw new Error(text('invalid_response'));
@@ -321,7 +269,7 @@ window.RegistrationExtras = (() => {
       }
       if (ctx.resource === 'bookings') {
         ctx.rows = await resolveBookingNames(ctx.rows);
-        if (!sameEvent(generation) || serial !== ctx.request) return;
+        if (!sameEvent(generation) || serial !== ctx.request || !current()) return;
       }
       ctx.pagination = ctx.resource === 'bookings' ? data.pagination : null;
       if (ctx.pagination && ctx.page > Math.max(1, ctx.pagination.total_pages)) {
@@ -333,15 +281,17 @@ window.RegistrationExtras = (() => {
         try {
           participants = await loadBookingParticipants(ctx.accountId);
         } catch (error) {
+      if (error?.name === 'AbortError') return;
           const feedback = ctx.mount.querySelector('[data-extras-feedback]');
-          if (sameEvent(generation) && serial === ctx.request && feedback) feedback.innerHTML = notice(error.message, 'warning');
+          if (sameEvent(generation) && serial === ctx.request && current() && feedback) feedback.innerHTML = notice(error.message, 'warning');
         }
-        if (!sameEvent(generation) || serial !== ctx.request) return;
+        if (!sameEvent(generation) || serial !== ctx.request || !current()) return;
         ctx.participants = participants;
       }
       renderList(ctx);
     } catch (error) {
-      if (sameEvent(generation) && serial === ctx.request) list.innerHTML = notice(error.message) + button('refresh', text('retry'));
+      if (error?.name === 'AbortError') return;
+      if (sameEvent(generation) && serial === ctx.request && current()) list.innerHTML = notice(error.message) + button('refresh', text('retry'));
     } finally {
       if (serial === ctx.request) list.removeAttribute('aria-busy');
     }
@@ -536,7 +486,13 @@ window.RegistrationExtras = (() => {
     const bookedParticipants = new Set([...entries.values()].map(entry => entry.participantId));
     return reservations.participantIds.every(participantId => bookedParticipants.has(participantId));
   }
-  async function loadCatalog(mount, resource) {
+  async function loadCatalog(mount, resource, { reload = true } = {}) {
+    if (mount.id !== registrationNavigationState.activeKey) return;
+    if (!reload && !mount._extrasCatalog) return;
+    if (reload) delete mount._extrasCatalog;
+    const view = getActiveRegistrationView();
+    const scope = view?.capture();
+    const current = () => mount.id === registrationNavigationState.activeKey && view?.current(scope);
     const serial = String(Number(mount.dataset.request || 0) + 1);
     mount.dataset.request = serial;
     const generation = state.generation;
@@ -549,11 +505,13 @@ window.RegistrationExtras = (() => {
     try {
       const resources = resource === 'workshops' ? ['workshops', 'packs'] : ['services'];
       let reservationsError = false;
-      const [results, reservations] = await Promise.all([
+      const [results, reservations] = !reload ? mount._extrasCatalog : await Promise.all([
         Promise.all(resources.map(item => request(`/catalog/${item}`))),
         (splitCatalog ? loadWorkshopReservations() : loadServiceReservations()).catch(() => { reservationsError = true; return null; })
       ]);
-      if (!sameEvent(generation) || mount.dataset.request !== serial) return;
+      if (!sameEvent(generation) || mount.dataset.request !== serial || !current()) return;
+      if (!reload) reservationsError = mount._extrasCatalog[2] === true;
+      mount._extrasCatalog = [results, reservations, reservationsError];
       if (splitCatalog && !results[1].length && !catalogKinds.includes(mount.dataset.catalogTab)) {
         selectCatalogTab(mount.querySelector('[data-extras-catalog-tab="workshops"]'));
       }
@@ -564,7 +522,8 @@ window.RegistrationExtras = (() => {
       ] : [{ kind: 'services', resource: 'services', items: results[0] }];
       list.innerHTML = (reservationsError ? notice(text('bookings_unavailable'), 'warning') : '') + groups.map(({ kind, resource, items }) => `<section class="mb-4"${splitCatalog ? ` id="${mount.id}-${kind}-catalog" role="tabpanel" aria-labelledby="${mount.id}-${kind}-tab" tabindex="0"${kind !== mount.querySelector('[aria-selected="true"]').dataset.extrasCatalogTab ? ' hidden' : ''}` : ''}><div class="extras-catalog-grid${splitCatalog ? ` extras-catalog-grid--${resource}` : ''}">${items.map(item => catalogCard(resource, item, reservations)).join('') || `<p>${html(text('empty'))}</p>`}</div></section>`).join('');
     } catch (error) {
-      if (sameEvent(generation) && mount.dataset.request === serial) list.innerHTML = notice(error.message) + button('catalog-refresh', text('retry'), resource);
+      if (error?.name === 'AbortError') return;
+      if (sameEvent(generation) && mount.dataset.request === serial && current()) list.innerHTML = notice(error.message) + button('catalog-refresh', text('retry'), resource);
     }
   }
   function selectCatalogTab(tab) {
@@ -651,6 +610,7 @@ window.RegistrationExtras = (() => {
       try {
         saved = await onSave(form) !== false;
       } catch (error) {
+      if (error?.name === 'AbortError') return;
         modal.querySelector('[data-extras-dialog-feedback]').innerHTML = notice(error.message);
       } finally {
         form.dataset.saving = 'false';
@@ -769,6 +729,7 @@ window.RegistrationExtras = (() => {
         try {
           await request('/admin/workshops/prices', { method: 'POST', body: { event_id: eventId, ranges } });
         } catch (error) {
+      if (error?.name === 'AbortError') return;
           if (error.status === 409 || error.status === 404) {
             try { await reload(); } catch { /* Retain the original mutation error and all entered ranges. */ }
           }
@@ -812,6 +773,7 @@ window.RegistrationExtras = (() => {
         ready = true;
         form.dataset.priceReady = String(periodValid);
       } catch (error) {
+      if (error?.name === 'AbortError') return;
         if (current()) list.innerHTML = notice(error.message);
         throw error;
       } finally {
@@ -876,6 +838,7 @@ window.RegistrationExtras = (() => {
         try {
           await request(`${path}/prices${editing ? `/${id(editing.id)}` : ''}`, { method: editing ? 'PATCH' : 'POST', body });
         } catch (error) {
+      if (error?.name === 'AbortError') return;
           if (error.status === 409 || error.status === 404) {
             try { await reload(); } catch { /* Keep the original mutation error; the list shows the refresh failure. */ }
           }
@@ -928,6 +891,7 @@ window.RegistrationExtras = (() => {
         fields.disabled = !periodValid;
         submit.disabled = !periodValid;
       } catch (error) {
+      if (error?.name === 'AbortError') return;
         if (current()) {
           list.innerHTML = notice(error.message);
           refreshButton.hidden = false;
@@ -967,6 +931,7 @@ window.RegistrationExtras = (() => {
         }
         await reload();
       } catch (error) {
+      if (error?.name === 'AbortError') return;
         if (current()) feedback.innerHTML = notice(error.message);
       } finally {
         form.dataset.saving = 'false'; target.disabled = false; submit.disabled = !ready || !periodValid;
@@ -1123,6 +1088,7 @@ window.RegistrationExtras = (() => {
           if (Object.keys(body).length) await request(`${resourcePath('bookings', ctx.accountId)}/${id(original.id)}`, { method: 'PATCH', body });
         } else await request(resourcePath('bookings', ctx.accountId), { method: 'POST', body });
       } catch (error) {
+      if (error?.name === 'AbortError') return;
         if (error.code === 'extras_price_not_available') {
           const resource = { WORKSHOP: 'workshops', GALA: 'workshops', PACK: 'packs', SERVICE: 'services' }[currentType];
           const selectedId = currentProduct?.id;
@@ -1226,7 +1192,7 @@ window.RegistrationExtras = (() => {
     await openDialog(text('details'), content);
   }
   async function afterMutation(ctx, message) {
-    if (!enabled()) return;
+    if (!enabled() || !contextVisible(ctx)) return;
     if (ctx?.mount?.querySelector('[data-extras-list]')) await loadContext(ctx);
     if (ctx?.catalogResource) await loadCatalog(ctx.mount, ctx.catalogResource);
     if (ctx?.mount) {
@@ -1238,7 +1204,7 @@ window.RegistrationExtras = (() => {
     state.contexts.forEach(other => {
       if (other !== ctx && other.mount.classList.contains('active')) loadContext(other);
     });
-    await refreshFinance();
+
     if (accountSummaryVisible() && String(ctx?.accountId) === String(state.account.id)) renderAccount();
   }
 
@@ -1278,6 +1244,7 @@ window.RegistrationExtras = (() => {
         state.accountSummary = summary;
         area.querySelector('[data-extras-account-summary]').innerHTML = summaryMarkup(summary);
       } catch (error) {
+      if (error?.name === 'AbortError') return;
         if (sameEvent(generation) && area.isConnected) area.querySelector('[data-extras-account-summary]').innerHTML = notice(error.message) + button('account-retry', text('retry'));
       }
     }
@@ -1290,6 +1257,7 @@ window.RegistrationExtras = (() => {
     return null;
   }
   function showError(error, element) {
+    if (error?.name === 'AbortError') return;
     const feedback = element?.closest('[data-extras-discount]')?.querySelector('[data-extras-feedback]') || closestContext(element)?.mount.querySelector('[data-extras-feedback]');
     if (feedback) feedback.innerHTML = notice(error.message);
     else showMessageModal(error.message, t('error_title', 'Error'));
@@ -1333,7 +1301,6 @@ window.RegistrationExtras = (() => {
           return;
         }
       }
-      if (action === 'finance-retry') return await refreshFinance();
       if (action === 'account-retry') return await renderAccount();
       if (action === 'discount-retry') {
         const mount = target.closest('[data-extras-discount]');
@@ -1345,7 +1312,7 @@ window.RegistrationExtras = (() => {
         await openDialog(text('remove_discount'), `<p>${html(text('remove_discount_confirm'))}</p>`, async () => {
           await request(discountPath(accountId), { method: 'DELETE' });
           await loadDiscount(mount, accountId);
-          await refreshFinance();
+
           if (accountId) await renderAccount();
         }, text('remove_discount'));
         return;
@@ -1401,7 +1368,7 @@ window.RegistrationExtras = (() => {
     try {
       await request(discountPath(accountId), { method: 'POST', body: { code: form.elements.namedItem('code').value.trim() } });
       await loadDiscount(mount, accountId);
-      await refreshFinance();
+
       if (accountId) await renderAccount();
     } catch (error) { showError(error, form); }
     finally { form.dataset.saving = 'false'; submit.disabled = false; }
@@ -1424,7 +1391,6 @@ window.RegistrationExtras = (() => {
     if (state.eventKey !== eventKey || state.role !== role || state.featureOn !== featureOn) {
       state.generation += 1; state.eventKey = eventKey; state.role = role;
       state.featureOn = featureOn;
-      state.summaries.clear(); state.summaryIds = null; state.financeError = ''; state.financeSerial += 1;
       state.contexts.clear(); state.account = null; state.accountSummary = null; state.accountSerial += 1;
       state.dialogVersion += 1;
       if (state.dialog) {
@@ -1432,11 +1398,9 @@ window.RegistrationExtras = (() => {
         if (form) form.dataset.saving = 'false';
         bootstrap.Modal.getOrCreateInstance(state.dialog).hide();
       }
-      document.getElementById('registrationExtrasFinance')?.replaceChildren();
       document.getElementById('registrationAccountExtras')?.replaceChildren();
-      document.querySelectorAll('[data-extras-resource]').forEach(mount => mount.replaceChildren());
+      document.querySelectorAll('[data-extras-resource]').forEach(mount => { mount.replaceChildren(); delete mount._extrasCatalog; });
     }
-    document.getElementById('registrationExtrasFinance')?.classList.toggle('d-none', !enabled());
     document.getElementById('registrationAccountExtras')?.classList.toggle('d-none', !enabled() || !admin());
     if (!state.initialized) {
       state.initialized = true;
@@ -1467,9 +1431,7 @@ window.RegistrationExtras = (() => {
       });
       document.addEventListener('submit', handleSubmit);
       window.addEventListener('registration:panel-changed', event => {
-        state.financeSerial += 1;
         loadPanel(event.detail.key);
-        if (['payments', 'dashboard'].includes(event.detail.key)) refreshFinance();
       });
       window.addEventListener('registration:account-opened', event => {
         if (!enabled() || !admin()) return;
@@ -1480,34 +1442,32 @@ window.RegistrationExtras = (() => {
       let financeUpdateQueued = false;
       ['registration:school-registrations-updated', 'registration:organizer-registrations-updated', 'registration:schools-updated', 'registration:config-updated'].forEach(name => window.addEventListener(name, event => {
         if (!enabled() || event.detail?.financeChanged === false) return;
-        if (!financeVisible() && !accountSummaryVisible()) return;
+        if (!accountSummaryVisible()) return;
         if (financeUpdateQueued) return;
         financeUpdateQueued = true;
-        const financeSerial = state.financeSerial, accountSerial = state.accountSerial;
+        const accountSerial = state.accountSerial;
         queueMicrotask(() => {
           financeUpdateQueued = false;
-          if (financeSerial === state.financeSerial) refreshFinance();
           if (accountSerial === state.accountSerial && accountSummaryVisible()) renderAccount();
         });
       }));
-      document.getElementById('registrationPaymentsSharedSchoolFilter')?.addEventListener('change', renderFinance);
-      document.getElementById('registrationPaymentsSharedFilterClear')?.addEventListener('click', () => queueMicrotask(renderFinance));
       const observer = new MutationObserver(async () => {
         await ensureTranslationsReady();
         if (!enabled()) return;
         renderRegistrationSidebar(state.role);
-        state.contexts.forEach(ctx => { buildShell(ctx); renderList(ctx); });
-        if (accountVisible() && (state.accountTab !== 'summary' || state.accountSummary)) renderAccount({ reloadSummary: false });
-        renderFinance();
-        const discount = document.querySelector('#registrationExtrasFinance [data-extras-discount]');
-        if (discount && registrationNavigationState.activeKey === 'payments') loadDiscount(discount);
+        state.contexts.forEach(ctx => { if (contextVisible(ctx)) { buildShell(ctx); renderList(ctx); } });
+        if (accountSummaryVisible() && state.accountSummary) {
+          const summary = document.querySelector('[data-extras-account-summary]');
+          if (summary) summary.innerHTML = summaryMarkup(state.accountSummary);
+        }
+
         const active = document.querySelector('[data-extras-resource].active');
-        if (active && !admin() && ['workshops', 'services'].includes(active.dataset.extrasResource)) loadCatalog(active, active.dataset.extrasResource);
+        if (active && !admin() && ['workshops', 'services'].includes(active.dataset.extrasResource)) loadCatalog(active, active.dataset.extrasResource, { reload: false });
       });
       observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
       window.addEventListener('beforeunload', () => observer.disconnect(), { once: true });
     }
     // Navigation owns the initial summary request; initialization never sends one.
   }
-  return { init, enabled, request, getFinanceSummary, refreshFinance };
+  return { init, enabled, request };
 })();

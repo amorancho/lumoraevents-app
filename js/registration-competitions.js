@@ -1,4 +1,12 @@
 ﻿function initCompetitionsTab() {
+  const view = getRegistrationView('competitions');
+  if (view.initialized) return;
+  const registrationState = view.state;
+  const fetch = bindRegistrationViewRequest(view, window.fetch);
+  const fetchSchoolRecord = bindRegistrationViewRequest(view, window.fetchSchoolRecord);
+  const fetchRegistrationCategories = bindRegistrationViewRequest(view, window.fetchRegistrationCategories);
+  const fetchRegistrationStyles = bindRegistrationViewRequest(view, window.fetchRegistrationStyles);
+  const fetchRegistrationParticipants = bindRegistrationViewRequest(view, window.fetchRegistrationParticipants);
   const tableBody = document.getElementById('registrationsTable');
   const mobileCards = document.getElementById('registrationsMobileCards');
   const countEl = document.getElementById('registrationsCount');
@@ -19,6 +27,7 @@
     return;
   }
 
+  view.initialized = true;
   const user = getUserFromToken();
   if (!user || !user.id) {
     showMessageModal(t('registration_school_no_user', 'No user found.'), t('error_title', 'Error'));
@@ -157,6 +166,7 @@
     try {
       return await res.json();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       return null;
     }
   };
@@ -622,6 +632,7 @@
       }
       setRemoteAudioInfo(data);
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || 'Error al cargar el audio.', t('error_title', 'Error'));
     }
   };
@@ -712,6 +723,7 @@
       }
       await loadRegistrations();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || 'Error al guardar el audio.', t('error_title', 'Error'));
     } finally {
       if (audioElements.saveBtn) {
@@ -753,6 +765,7 @@
       updateAudioUi();
       await loadRegistrations();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || 'Error al eliminar el audio.', t('error_title', 'Error'));
     } finally {
       if (audioElements.removeBtn) {
@@ -1037,29 +1050,12 @@
   };
 
   const ensureParticipantsLoaded = async () => {
-    if (Array.isArray(registrationState.participants) && registrationState.participants.length) {
-      participantsById = new Map(registrationState.participants.map(p => [`${p.id}`, p]));
-      return;
+    const scope = view.capture();
+    if (!registrationState.participants.length) {
+      const participants = await fetchRegistrationParticipants(user.id);
+      if (!view.current(scope)) throw registrationStaleRequest();
+      registrationState.participants = participants;
     }
-
-    const params = new URLSearchParams();
-    params.set('school_id', user.id);
-    const eventIdValue = getEventIdValue();
-    if (eventIdValue) {
-      params.set('event_id', eventIdValue);
-    }
-
-    const url = params.toString()
-      ? `${API_BASE_URL}/api/participants?${params.toString()}`
-      : `${API_BASE_URL}/api/participants`;
-
-    const res = await fetch(url);
-    if (!res.ok) {
-      throw new Error(t('registration_participants_load_error', 'Error loading participants.'));
-    }
-
-    const data = await res.json();
-    registrationState.participants = Array.isArray(data) ? data : [];
     participantsById = new Map(registrationState.participants.map(p => [`${p.id}`, p]));
   };
 
@@ -1137,8 +1133,11 @@
   };
 
   const loadRegistrationConfig = async () => {
+    if (!view.active()) return;
+    const scope = view.capture();
     const categories = await ensureRegistrationCategories();
     const styles = await ensureRegistrationStyles();
+    if (!view.current(scope)) throw registrationStaleRequest();
     const orderedStyles = [...styles].sort((a, b) => (a.position ?? 9999) - (b.position ?? 9999));
 
     registrationState.registrationConfig = { categories, styles: orderedStyles };
@@ -1326,6 +1325,7 @@
       }
       refreshParticipantSelect();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_competitions_load_error', 'Error loading registrations.'), t('error_title', 'Error'));
       return;
     }
@@ -1388,6 +1388,7 @@
     try {
       await loadRegistrationConfig();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_audio_load_error', 'Error loading audio.'), t('error_title', 'Error'));
       return;
     }
@@ -1423,6 +1424,7 @@
       await ensureParticipantsLoaded();
       refreshParticipantSelect();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_competitions_load_error', 'Error loading registrations.'), t('error_title', 'Error'));
       return;
     }
@@ -1851,6 +1853,8 @@
 
   let registrationsLoaded = false;
   const loadRegistrations = async () => {
+    if (!view.active()) return;
+    const scope = view.capture();
     try {
       const previous = JSON.stringify(registrationState.registrations);
       const params = new URLSearchParams();
@@ -1870,9 +1874,12 @@
       }
       const data = await res.json();
       const registrations = Array.isArray(data) ? data : [];
-      registrationState.registrations = await hydrateValidatedRegistrationMembers(registrations, {
+      if (!view.current(scope)) return;
+      const hydrated = await hydrateValidatedRegistrationMembers(registrations, {
         schoolId: user.id
       });
+      if (!view.current(scope)) return;
+      registrationState.registrations = hydrated;
       if (typeof notifySchoolRegistrationsUpdate === 'function') {
         notifySchoolRegistrationsUpdate({
           financeChanged: registrationsLoaded && previous !== JSON.stringify(registrationState.registrations)
@@ -1881,6 +1888,8 @@
       registrationsLoaded = true;
       renderRegistrations();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
+      if (!view.current(scope) || err.name === 'AbortError') return;
       showRegistrationsError(err.message || t('registration_competitions_load_error', 'Error loading registrations.'));
     }
   };
@@ -2033,6 +2042,7 @@
       updateRegistrationStatus(registrationId, 'PEN');
       return true;
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       confirmModal.hide();
       showMessageModal(err.message || t('registration_competitions_confirm_error', 'Error al confirmar la inscripcion.'), t('error_title', 'Error'));
       return false;
@@ -2051,6 +2061,7 @@
       updateRegistrationStatus(registrationId, 'CRE');
       return true;
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       confirmModal.hide();
       showMessageModal(err.message || t('registration_competitions_cancel_confirm_error', 'Error al cancelar la confirmacion.'), t('error_title', 'Error'));
       return false;
@@ -2116,6 +2127,7 @@
       registrationModal.hide();
       await loadRegistrations();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_competitions_save_error', 'Error saving registration.'), t('error_title', 'Error'));
     } finally {
       if (elements.saveBtn) {
@@ -2148,6 +2160,7 @@
       registrationMembersModal.hide();
       await loadRegistrations();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_competitions_save_error', 'Error saving registration.'), t('error_title', 'Error'));
     } finally {
       if (elements.membersSaveBtn) {
@@ -2187,6 +2200,7 @@
       deleteModal.hide();
       await loadRegistrations();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       showMessageModal(err.message || t('registration_competitions_delete_error', 'Error deleting registration.'), t('error_title', 'Error'));
     } finally {
       if (elements.confirmDeleteBtn) {
@@ -2477,6 +2491,7 @@
   });
 
   const handleConfigUpdate = () => {
+    if (!view.active()) return;
     loadRegistrationConfig()
       .then(renderRegistrations)
       .catch(() => {});
@@ -2502,10 +2517,13 @@
   updateMembersAgeHeaderTooltip();
   syncMembersGenderUi();
   updateRegistrationFeeInfo([]);
-  Promise.resolve()
-    .then(loadRegistrationConfig)
-    .then(loadRegistrations)
-    .catch(() => loadRegistrations());
+  registerRegistrationViewLoader('competitions', async () => {
+    registrationsLoaded = false;
+    const scope = view.capture();
+    window.RegistrationQuotaAvailability?.init();
+    await Promise.allSettled([loadRegistrationConfig()]);
+    if (view.current(scope)) await loadRegistrations();
+  });
 }
 
 function formatTemplate(template, values) {

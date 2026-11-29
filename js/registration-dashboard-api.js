@@ -1,0 +1,219 @@
+// Dashboard values come from the API. Never write API data to registrationState.
+(() => {
+  const state = { requestId: 0, context: null, status: 'idle', counts: null, finance: null, timeline: null };
+  const getContext = () => {
+    const user = getUserFromToken();
+    const role = getRegistrationRole(user);
+    return { eventId: Number(getEvent()?.id), role, schoolId: role === 'school' ? Number(user?.id) : null,
+      workshopsEnabled: Number(getEvent()?.hasWorkshopsServices) === 1 };
+  };
+  const sameContext = (a, b) => a && b && a.eventId === b.eventId && a.role === b.role && a.schoolId === b.schoolId
+    && a.workshopsEnabled === b.workshopsEnabled;
+  const workshopFields = [['Workshops', 'workshops'], ['Galas', 'galas'], ['Packs', 'packs'], ['Extras', 'extras']];
+  const bookingStates = [['Val', 'VALIDATED'], ['Pen', 'PENDING'], ['Rej', 'REJECTED']];
+  const getFields = context => [
+    ...(context.role === 'organizer' ? [['Schools', 'schools']] : []),
+    ['Registrations', 'registrations'], ['Participants', 'participants'],
+    ...(context.workshopsEnabled ? workshopFields.map(([id, key]) => [`${id}Total`, `${key}_total`]) : []),
+    ...(context.workshopsEnabled ? workshopFields.flatMap(([id, key]) => bookingStates
+      .map(([suffix, status]) => [`${id}Status${suffix}`, `${key}_by_status`, status])) : []),
+    ...[['Cre', 'CRE'], ['Pen', 'PEN'], ['Val', 'VAL'], ['Rej', 'REJ']]
+      .map(([id, status]) => [`Status${id}`, 'registrations_by_status', status])
+  ];
+  const readCount = (counts, [, key, status]) => status ? counts?.[key]?.[status] : counts?.[key];
+  const paymentFields = [
+    ['PaidAmount', 'validated_amount', true, 'validated_count'],
+    ['PendingValidationPayments', 'unvalidated_count', false, 'unvalidated_amount'],
+    ['RejectedPayments', 'rejected_count', false, 'rejected_amount']
+  ];
+  const paymentKeys = ['validated_amount', 'unvalidated_amount', 'validated_count', 'unvalidated_count', 'rejected_amount', 'rejected_count', 'invoiced_amount'];
+  const summaryKeys = ['total_amount', 'pending_amount', 'validated_amount', 'unvalidated_amount',
+    'validated_extras_amount', 'effective_discount_amount'];
+  const activeFeeTypes = ['PAR', 'REG', 'SCH'];
+  const getAmountFields = (context, finance) => [
+    ['TotalAmount', 'summary', 'total_amount'],
+    ['RegistrationsAmount', 'registrations', 'total_amount'],
+    ['RegistrationsAmountVal', 'registrations', 'validated_amount'],
+    ['RegistrationsAmountUnval', 'registrations', 'unvalidated_amount'],
+    ...(activeFeeTypes.includes(finance?.fee?.type) ? [
+      ['FeeAmount', 'fee', 'total_amount'], ['FeeAmountVal', 'fee', 'validated_amount'],
+      ['FeeAmountUnval', 'fee', 'unvalidated_amount']
+    ] : []),
+    ...(context.workshopsEnabled ? [
+      ['DiscountEffectiveAmount', 'discounts', 'effective_amount'],
+      ['DiscountAppliedAmount', 'discounts', 'applied_amount'],
+      ...workshopFields.flatMap(([id, key]) => bookingStates.map(([suffix, status]) => [`${id}Amount${suffix}`, key, status]))
+    ] : [])
+  ];
+  const readAmount = (finance, [, section, key]) => finance?.[section]?.[key];
+
+  const registrationStates = ['CRE', 'PEN', 'VAL', 'REJ'];
+  const readSchoolRanking = (rows, includeStatuses = false) => {
+    if (!Array.isArray(rows) || rows.length > 5) return null;
+    const schools = new Set();
+    for (const row of rows) {
+      if (!Number.isSafeInteger(row?.school_id) || row.school_id <= 0 || schools.has(row.school_id)
+        || !Number.isSafeInteger(row.count) || row.count < 0
+        || (row.school_name != null && typeof row.school_name !== 'string')) return null;
+      schools.add(row.school_id);
+      if (includeStatuses && (!registrationStates.every(status => Number.isSafeInteger(row.by_status?.[status]) && row.by_status[status] >= 0)
+        || registrationStates.reduce((sum, status) => sum + row.by_status[status], 0) !== row.count)) return null;
+    }
+    // The API owns ordering and unique participant totals. Only registration
+    // rankings have an additive status breakdown, checked against their count.
+    return rows.map(row => ({
+      label: row.school_name || t('registration_dashboard_unassigned', 'Unassigned'), value: row.count,
+      ...(includeStatuses ? { byStatus: { ...row.by_status } } : {})
+    }));
+  };
+  const getSchoolRankings = () => {
+    const empty = { status: 'loading', topSchools: [], topRegistrationSchools: [] };
+    if (getContext().role !== 'organizer' || registrationNavigationState.activeKey !== 'dashboard'
+      || !sameContext(state.context, getContext())) return empty;
+    if (state.status !== 'ready') return { ...empty, status: state.status };
+    const topSchools = readSchoolRanking(state.counts?.top_schools_by_participants);
+    const topRegistrationSchools = readSchoolRanking(state.counts?.top_schools_by_registrations, true);
+    if (!topSchools || !topRegistrationSchools) return { ...empty, status: 'error' };
+    return { status: 'ready', topSchools, topRegistrationSchools };
+  };
+  const readTimelineSeries = rows => {
+    if (!Array.isArray(rows)) return null;
+    let previous = '';
+    for (const row of rows) {
+      if (typeof row?.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.date) || row.date <= previous
+        || !Number.isSafeInteger(row.count) || row.count < 0) return null;
+      const date = new Date(`${row.date}T00:00:00Z`);
+      if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== row.date) return null;
+      previous = row.date;
+    }
+    return rows.map(row => ({ date: row.date, count: row.count }));
+  };
+  const getTimeline = () => {
+    const empty = { status: 'loading', registrations: [], schools: [] };
+    if (getContext().role !== 'organizer' || registrationNavigationState.activeKey !== 'dashboard'
+      || !sameContext(state.context, getContext())) return empty;
+    if (state.status !== 'ready') return { ...empty, status: state.status };
+    const registrations = readTimelineSeries(state.timeline?.registrations);
+    const schools = readTimelineSeries(state.timeline?.schools);
+    return registrations && schools ? { status: 'ready', registrations, schools } : { ...empty, status: 'error' };
+  };
+  window.RegistrationDashboardApi = { getSchoolRankings, getTimeline };
+
+  const render = () => {
+    const context = getContext();
+    document.querySelectorAll('[data-dashboard-workshop-states], [data-dashboard-workshop-amounts]').forEach(card => {
+      card.hidden = !context.workshopsEnabled;
+    });
+    const feeEnabled = sameContext(state.context, context) && state.status === 'ready'
+      && activeFeeTypes.includes(state.finance?.fee?.type);
+    document.querySelectorAll('[data-dashboard-fee-amounts]').forEach(card => { card.hidden = !feeEnabled; });
+    if (!sameContext(state.context, context)) return;
+    const prefix = state.context.role === 'school' ? 'school' : 'organizer';
+    const payments = state.finance?.payments;
+    const format = new Intl.NumberFormat(getRegistrationLanguage());
+    const note = state.status === 'loading'
+      ? t('registration_dashboard_api_loading', 'Loading…')
+      : state.status === 'error' ? t('registration_dashboard_api_unavailable', 'Unavailable') : '';
+    const renderValue = (id, formatted) => {
+      const value = document.getElementById(`${prefix}Dashboard${id}ApiValue`);
+      if (!value) return;
+      const card = value.closest('[data-dashboard-source="api"]');
+      value.textContent = state.status === 'ready' ? formatted : '—';
+      card.dataset.apiState = state.status;
+      card.setAttribute('aria-busy', String(state.status === 'loading'));
+      card.querySelector('[data-dashboard-api-note]').textContent = note;
+    };
+    for (const field of getFields(state.context)) {
+      renderValue(field[0], state.status === 'ready' ? format.format(readCount(state.counts, field)) : '');
+    }
+    for (const [id, key, money, metaKey] of paymentFields) {
+      renderValue(id, state.status === 'ready'
+        ? money ? formatRegistrationCurrency(payments[key]) : format.format(payments[key]) : '');
+      const meta = document.getElementById(`${prefix}Dashboard${id}ApiMeta`);
+      if (meta) meta.textContent = state.status !== 'ready' ? '' : money
+        ? `${format.format(payments[metaKey])} ${t('registration_payments_validated', 'Validated payments')}`
+        : formatRegistrationCurrency(payments[metaKey]);
+    }
+    renderValue('InvoicedAmount', state.status === 'ready' ? formatRegistrationCurrency(payments.invoiced_amount) : '');
+    renderValue('PendingAmount', state.status === 'ready' ? formatRegistrationCurrency(state.finance.summary.pending_amount) : '');
+    for (const field of getAmountFields(context, state.finance)) {
+      renderValue(field[0], state.status === 'ready' ? formatRegistrationCurrency(readAmount(state.finance, field)) : '');
+    }
+    const feeMeta = document.getElementById(`${prefix}DashboardFeeAmountApiMeta`);
+    if (feeMeta) {
+      const fee = state.finance?.fee;
+      feeMeta.textContent = feeEnabled
+        ? `${format.format(fee.units)} × ${formatRegistrationCurrency(fee.unit_cost)} · ${getRegistrationFeeTypeInfo(fee.type).label}` : '';
+    }
+    if (context.role === 'organizer') {
+      window.dispatchEvent(new CustomEvent('registration:dashboard-data-updated'));
+    }
+  };
+
+  window.addEventListener('registration:panel-changed', async (event) => {
+    const requestId = ++state.requestId;
+    if (event.detail?.key !== 'dashboard') return;
+    const context = getContext();
+    if (!['school', 'organizer'].includes(context.role)) return;
+    state.context = context;
+    state.counts = null;
+    state.finance = null;
+    state.timeline = null;
+    state.status = 'loading';
+    render();
+    const isCurrent = () => requestId === state.requestId
+      && registrationNavigationState.activeKey === 'dashboard' && sameContext(context, getContext());
+    try {
+      const response = await lumoraApiFetch('/api/registrations/dashboard', { cache: 'no-store' }, {
+        auth: 'required', eventContext: 'current'
+      });
+      if (!isCurrent()) return;
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (!isCurrent()) return;
+      const correctScope = Number(data?.event_id) === context.eventId
+        && (context.schoolId === null ? data.school_id === null : Number(data?.school_id) === context.schoolId);
+      if (!correctScope || !getFields(context).every(field => {
+        const count = readCount(data.counts, field);
+        return Number.isSafeInteger(count) && count >= 0;
+      })) throw new Error('Invalid dashboard counters or scope');
+      const payments = data.finance?.payments;
+      if (data.finance?.currency !== 'EUR' || data.finance?.amount_unit !== 'cent'
+        || !paymentKeys.every(key => Number.isSafeInteger(payments?.[key]) && payments[key] >= 0)) {
+        throw new Error('Invalid dashboard payment amounts or counts');
+      }
+      const summary = data.finance.summary;
+      if (!summaryKeys.every(key => Number.isSafeInteger(summary?.[key])
+        && (key === 'pending_amount' || summary[key] >= 0))) {
+        throw new Error('Invalid dashboard financial summary');
+      }
+      const finance = data.finance;
+      if (!['NON', ...activeFeeTypes].includes(finance.fee?.type)
+        || !getAmountFields(context, finance).every(field => Number.isSafeInteger(readAmount(finance, field)) && readAmount(finance, field) >= 0)
+        || (activeFeeTypes.includes(finance.fee.type)
+          && !['units', 'unit_cost'].every(key => Number.isSafeInteger(finance.fee[key]) && finance.fee[key] >= 0))) {
+        throw new Error('Invalid dashboard economic amounts or fee configuration');
+      }
+      state.counts = data.counts;
+      state.finance = finance;
+      state.timeline = data.timeline;
+      state.status = 'ready';
+      render();
+    } catch (error) {
+      if (!isCurrent()) return;
+      state.status = 'error';
+      state.counts = null;
+      state.finance = null;
+      state.timeline = null;
+      render();
+      console.warn('Registration dashboard API request failed:', error);
+    }
+  });
+
+  const languageObserver = new MutationObserver(async () => {
+    if (typeof ensureTranslationsReady === 'function') await ensureTranslationsReady();
+    render();
+  });
+  languageObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+  window.addEventListener('beforeunload', () => languageObserver.disconnect(), { once: true });
+})();

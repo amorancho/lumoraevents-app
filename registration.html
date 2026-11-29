@@ -11,7 +11,7 @@
   <script src="https://cdn.jsdelivr.net/npm/tom-select/dist/js/tom-select.complete.min.js"></script>
   <script src="https://cdn.counter.dev/script.js" data-id="b4163310-ede9-4a5d-8386-8fe6df71a9fb" data-utcoffset="2"></script>
   <link rel="stylesheet" href="css/lumora-ui.css?v=20261004-3">
-  <link rel="stylesheet" href="css/registration.css?v=20261126-4">
+  <link rel="stylesheet" href="css/registration.css?v=20261129-17">
 </head>
 <body class="d-flex flex-column min-vh-100 registration-page" data-bs-theme="dark">
   
@@ -99,166 +99,333 @@
                 </div>
 
                 <div id="registrationOrganizerDashboard" class="d-none">
-                  <div class="registration-dashboard-summary-grid">
-                    <div class="card registration-dashboard-stat-card">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_schools">Escuelas</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-buildings"></i></span>
-                        </div>
-                        <div class="registration-dashboard-kpi-value" id="organizerDashboardSchoolsValue">0</div>
-                      </div>
+                  <div class="registration-dashboard-overview-grid">
+                    <div class="registration-dashboard-overview-card" data-dashboard-source="api">
+                      <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_schools">Escuelas/Particulares</div>
+                      <div class="registration-dashboard-kpi-value" id="organizerDashboardSchoolsApiValue">—</div>
+                      <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
                     </div>
-                    <div class="card registration-dashboard-stat-card">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
+                    <section class="registration-dashboard-overview-card registration-dashboard-overview-card--registrations" data-dashboard-source="api" aria-labelledby="organizerDashboardRegistrationStatesTitle">
+                      <div class="registration-dashboard-registration-total">
+                        <h2 id="organizerDashboardRegistrationStatesTitle" class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_registrations">Inscripciones</h2>
+                        <div class="registration-dashboard-kpi-value" id="organizerDashboardRegistrationsApiValue">—</div>
+                      </div>
+                      <div class="registration-dashboard-registration-states">
+                        <div class="registration-dashboard-state-metric" data-status="CRE">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_status_creation">En creación</div>
+                          <div class="registration-dashboard-state-value" id="organizerDashboardStatusCreApiValue">—</div>
+                        </div>
+                        <div class="registration-dashboard-state-metric" data-status="PEN">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_status_pending">Pendiente de validación</div>
+                          <div class="registration-dashboard-state-value" id="organizerDashboardStatusPenApiValue">—</div>
+                        </div>
+                        <div class="registration-dashboard-state-metric" data-status="VAL">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_status_validated">Validada</div>
+                          <div class="registration-dashboard-state-value" id="organizerDashboardStatusValApiValue">—</div>
+                        </div>
+                        <div class="registration-dashboard-state-metric" data-status="REJ">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_status_rejected">Rechazada</div>
+                          <div class="registration-dashboard-state-value" id="organizerDashboardStatusRejApiValue">—</div>
+                        </div>
+                      </div>
+                      <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                    </section>
+                    <div class="registration-dashboard-overview-card" data-dashboard-source="api">
+                      <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_participants">Participantes</div>
+                      <div class="registration-dashboard-kpi-value" id="organizerDashboardParticipantsApiValue">—</div>
+                      <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                    </div>
+                  </div>
+
+                  <div class="registration-dashboard-state-groups mt-4">
+                    <section class="registration-dashboard-states-panel" data-dashboard-source="api" data-dashboard-workshop-states hidden aria-labelledby="organizerDashboardBookingStatesTitle">
+                      <h2 id="organizerDashboardBookingStatesTitle" data-i18n="registration_dashboard_workshops_extras">Workshops y extras</h2>
+                      <div class="registration-dashboard-booking-states">
+                        <div class="registration-dashboard-state-metric">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_workshops">Workshops</div>
+                          <div class="registration-dashboard-booking-values">
+                            <span class="registration-dashboard-booking-total">
+                              <span class="visually-hidden" data-i18n="registration_dashboard_kpi_total_and_paid">Total</span>
+                              <span class="registration-dashboard-state-value" id="organizerDashboardWorkshopsTotalApiValue">—</span>
+                            </span>
+                            <div class="registration-dashboard-booking-counts">
+                              <span class="registration-dashboard-booking-count" data-status="VAL">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_validated">Validadas</span>
+                                <span id="organizerDashboardWorkshopsStatusValApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="PEN">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_pending">Pendientes</span>
+                                <span id="organizerDashboardWorkshopsStatusPenApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="REJ">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_rejected">Rechazadas</span>
+                                <span id="organizerDashboardWorkshopsStatusRejApiValue">—</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="registration-dashboard-state-metric">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_galas">Galas</div>
+                          <div class="registration-dashboard-booking-values">
+                            <span class="registration-dashboard-booking-total">
+                              <span class="visually-hidden" data-i18n="registration_dashboard_kpi_total_and_paid">Total</span>
+                              <span class="registration-dashboard-state-value" id="organizerDashboardGalasTotalApiValue">—</span>
+                            </span>
+                            <div class="registration-dashboard-booking-counts">
+                              <span class="registration-dashboard-booking-count" data-status="VAL">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_validated">Validadas</span>
+                                <span id="organizerDashboardGalasStatusValApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="PEN">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_pending">Pendientes</span>
+                                <span id="organizerDashboardGalasStatusPenApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="REJ">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_rejected">Rechazadas</span>
+                                <span id="organizerDashboardGalasStatusRejApiValue">—</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="registration-dashboard-state-metric">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_packs">Packs</div>
+                          <div class="registration-dashboard-booking-values">
+                            <span class="registration-dashboard-booking-total">
+                              <span class="visually-hidden" data-i18n="registration_dashboard_kpi_total_and_paid">Total</span>
+                              <span class="registration-dashboard-state-value" id="organizerDashboardPacksTotalApiValue">—</span>
+                            </span>
+                            <div class="registration-dashboard-booking-counts">
+                              <span class="registration-dashboard-booking-count" data-status="VAL">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_validated">Validadas</span>
+                                <span id="organizerDashboardPacksStatusValApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="PEN">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_pending">Pendientes</span>
+                                <span id="organizerDashboardPacksStatusPenApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="REJ">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_rejected">Rechazadas</span>
+                                <span id="organizerDashboardPacksStatusRejApiValue">—</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="registration-dashboard-state-metric">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_extras">Extras</div>
+                          <div class="registration-dashboard-booking-values">
+                            <span class="registration-dashboard-booking-total">
+                              <span class="visually-hidden" data-i18n="registration_dashboard_kpi_total_and_paid">Total</span>
+                              <span class="registration-dashboard-state-value" id="organizerDashboardExtrasTotalApiValue">—</span>
+                            </span>
+                            <div class="registration-dashboard-booking-counts">
+                              <span class="registration-dashboard-booking-count" data-status="VAL">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_validated">Validadas</span>
+                                <span id="organizerDashboardExtrasStatusValApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="PEN">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_pending">Pendientes</span>
+                                <span id="organizerDashboardExtrasStatusPenApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="REJ">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_rejected">Rechazadas</span>
+                                <span id="organizerDashboardExtrasStatusRejApiValue">—</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                    </section>
+                  </div>
+
+                  <section class="registration-dashboard-states-panel registration-dashboard-amounts-section mt-4" aria-labelledby="organizerDashboardAmountsTitle">
+                    <h2 id="organizerDashboardAmountsTitle" data-i18n="registration_dashboard_amounts">Importes</h2>
+                    <div class="registration-dashboard-amounts-grid">
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api" data-amount="total">
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_total_and_paid">Total</div>
+                          <div class="registration-dashboard-kpi-value" id="organizerDashboardTotalAmountApiValue">—</div>
+                        </div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                      </div>
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api">
+                        <div class="registration-dashboard-amount-summary">
                           <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_registrations">Inscripciones</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-journal-check"></i></span>
+                          <div class="registration-dashboard-kpi-value" id="organizerDashboardRegistrationsAmountApiValue">—</div>
                         </div>
-                        <div class="registration-dashboard-kpi-value" id="organizerDashboardRegistrationsValue">0</div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="VAL">
+                            <dt data-i18n="registration_finance_validated">Validadas</dt>
+                            <dd id="organizerDashboardRegistrationsAmountValApiValue">—</dd>
+                          </div>
+                          <div data-status="PEN">
+                            <dt data-i18n="registration_finance_unvalidated">Sin validar</dt>
+                            <dd id="organizerDashboardRegistrationsAmountUnvalApiValue">—</dd>
+                          </div>
+                        </dl>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                      </div>
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api" data-dashboard-fee-amounts hidden>
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_fee">FEE</div>
+                          <div class="registration-dashboard-kpi-value" id="organizerDashboardFeeAmountApiValue">—</div>
+                        </div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="VAL">
+                            <dt data-i18n="registration_finance_validated">Validado</dt>
+                            <dd id="organizerDashboardFeeAmountValApiValue">—</dd>
+                          </div>
+                          <div data-status="PEN">
+                            <dt data-i18n="registration_finance_unvalidated">Sin validar</dt>
+                            <dd id="organizerDashboardFeeAmountUnvalApiValue">—</dd>
+                          </div>
+                        </dl>
+                        <div class="registration-dashboard-kpi-meta" id="organizerDashboardFeeAmountApiMeta"></div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                      </div>
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api" data-amount="discount" data-dashboard-workshop-amounts hidden>
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="extras_effective_discount_amount">Descuento efectivo</div>
+                          <div class="registration-dashboard-kpi-value" id="organizerDashboardDiscountEffectiveAmountApiValue">—</div>
+                        </div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="INFO">
+                            <dt data-i18n="registration_dashboard_discount_applied">Aplicado</dt>
+                            <dd id="organizerDashboardDiscountAppliedAmountApiValue">—</dd>
+                          </div>
+                        </dl>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
                       </div>
                     </div>
-                    <div class="card registration-dashboard-stat-card">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_participants">Participantes</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-people"></i></span>
+                    <div class="registration-dashboard-amounts-bookings" data-dashboard-workshop-amounts hidden>
+                      <div class="registration-dashboard-amounts-heading">
+                        <h3 data-i18n="registration_dashboard_workshops_extras">Workshops y extras</h3>
+                        <p data-i18n="registration_dashboard_amounts_bookings_note">El total incluye solo las reservas validadas.</p>
+                      </div>
+                      <div class="registration-dashboard-amounts-grid">
+                        <div class="registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_workshops">Workshops</div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="VAL">
+                            <dt data-i18n="registration_dashboard_booking_validated">Validadas</dt>
+                            <dd id="organizerDashboardWorkshopsAmountValApiValue">—</dd>
+                          </div>
+                          <div data-status="PEN">
+                            <dt data-i18n="registration_dashboard_booking_pending">Pendientes</dt>
+                            <dd id="organizerDashboardWorkshopsAmountPenApiValue">—</dd>
+                          </div>
+                          <div data-status="REJ">
+                            <dt data-i18n="registration_dashboard_booking_rejected">Rechazadas</dt>
+                            <dd id="organizerDashboardWorkshopsAmountRejApiValue">—</dd>
+                          </div>
+                        </dl>
+                          <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
                         </div>
-                        <div class="registration-dashboard-kpi-value" id="organizerDashboardParticipantsValue">0</div>
+                        <div class="registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_galas">Galas</div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="VAL">
+                            <dt data-i18n="registration_dashboard_booking_validated">Validadas</dt>
+                            <dd id="organizerDashboardGalasAmountValApiValue">—</dd>
+                          </div>
+                          <div data-status="PEN">
+                            <dt data-i18n="registration_dashboard_booking_pending">Pendientes</dt>
+                            <dd id="organizerDashboardGalasAmountPenApiValue">—</dd>
+                          </div>
+                          <div data-status="REJ">
+                            <dt data-i18n="registration_dashboard_booking_rejected">Rechazadas</dt>
+                            <dd id="organizerDashboardGalasAmountRejApiValue">—</dd>
+                          </div>
+                        </dl>
+                          <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                        </div>
+                        <div class="registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_packs">Packs</div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="VAL">
+                            <dt data-i18n="registration_dashboard_booking_validated">Validadas</dt>
+                            <dd id="organizerDashboardPacksAmountValApiValue">—</dd>
+                          </div>
+                          <div data-status="PEN">
+                            <dt data-i18n="registration_dashboard_booking_pending">Pendientes</dt>
+                            <dd id="organizerDashboardPacksAmountPenApiValue">—</dd>
+                          </div>
+                          <div data-status="REJ">
+                            <dt data-i18n="registration_dashboard_booking_rejected">Rechazadas</dt>
+                            <dd id="organizerDashboardPacksAmountRejApiValue">—</dd>
+                          </div>
+                        </dl>
+                          <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                        </div>
+                        <div class="registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_extras">Extras</div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="VAL">
+                            <dt data-i18n="registration_dashboard_booking_validated">Validadas</dt>
+                            <dd id="organizerDashboardExtrasAmountValApiValue">—</dd>
+                          </div>
+                          <div data-status="PEN">
+                            <dt data-i18n="registration_dashboard_booking_pending">Pendientes</dt>
+                            <dd id="organizerDashboardExtrasAmountPenApiValue">—</dd>
+                          </div>
+                          <div data-status="REJ">
+                            <dt data-i18n="registration_dashboard_booking_rejected">Rechazadas</dt>
+                            <dd id="organizerDashboardExtrasAmountRejApiValue">—</dd>
+                          </div>
+                        </dl>
+                          <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                        </div>
                       </div>
                     </div>
-                    <div class="card registration-dashboard-stat-card">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_categories_without_registrations">CategorÃ­as sin inscripciones</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-tags"></i></span>
-                        </div>
-                        <div class="registration-dashboard-kpi-row">
-                          <div class="registration-dashboard-kpi-value" id="organizerDashboardCategoriesWithoutValue">0</div>
-                          <button type="button" class="registration-dashboard-kpi-alert-btn" id="organizerDashboardCategoriesWithoutAction" disabled>
-                            <i class="bi bi-exclamation-triangle-fill"></i>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                    <div class="card registration-dashboard-stat-card">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_styles_without_registrations">Estilos sin inscripciones</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-music-note-beamed"></i></span>
-                        </div>
-                        <div class="registration-dashboard-kpi-row">
-                          <div class="registration-dashboard-kpi-value" id="organizerDashboardStylesWithoutValue">0</div>
-                          <button type="button" class="registration-dashboard-kpi-alert-btn" id="organizerDashboardStylesWithoutAction" disabled>
-                            <i class="bi bi-exclamation-triangle-fill"></i>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                  </section>
 
-                  <div class="registration-dashboard-status-grid mt-4">
-                    <div class="card registration-dashboard-stat-card registration-dashboard-status-card" data-status="CRE">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_status_creation">En creaciÃ³n</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-pencil-square"></i></span>
+                  <section class="registration-dashboard-states-panel registration-dashboard-payment-section mt-4" aria-labelledby="organizerDashboardPaymentsTitle">
+                    <h2 id="organizerDashboardPaymentsTitle" data-i18n="registration_tab_payments">Pagos</h2>
+                    <div class="registration-dashboard-payment-grid">
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-payment-card" data-dashboard-source="api" data-payment="paid">
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_paid_label">Pagado</div>
+                          <div class="registration-dashboard-kpi-value" id="organizerDashboardPaidAmountApiValue">—</div>
                         </div>
-                        <div class="registration-dashboard-kpi-value" id="organizerDashboardStatusCreValue">0</div>
+                        <div class="registration-dashboard-kpi-meta" id="organizerDashboardPaidAmountApiMeta"></div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
                       </div>
-                    </div>
-                    <div class="card registration-dashboard-stat-card registration-dashboard-status-card" data-status="PEN">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_status_pending">Pendiente de validaciÃ³n</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-hourglass-split"></i></span>
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-payment-card" data-dashboard-source="api" data-payment="pending">
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_pending_payment">Pdte. de pago</div>
+                          <div class="registration-dashboard-kpi-value" id="organizerDashboardPendingAmountApiValue">—</div>
                         </div>
-                        <div class="registration-dashboard-kpi-value" id="organizerDashboardStatusPenValue">0</div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
                       </div>
-                    </div>
-                    <div class="card registration-dashboard-stat-card registration-dashboard-status-card" data-status="VAL">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_status_validated">Validada</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-check2-circle"></i></span>
-                        </div>
-                        <div class="registration-dashboard-kpi-value" id="organizerDashboardStatusValValue">0</div>
-                      </div>
-                    </div>
-                    <div class="card registration-dashboard-stat-card registration-dashboard-status-card" data-status="REJ">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_status_rejected">Rechazada</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-x-circle"></i></span>
-                        </div>
-                        <div class="registration-dashboard-kpi-value" id="organizerDashboardStatusRejValue">0</div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="registration-dashboard-finance-grid mt-4">
-                    <div class="card registration-dashboard-stat-card registration-dashboard-finance-card" data-finance="total">
-                      <div class="card-body registration-dashboard-total-layout">
-                        <div class="registration-dashboard-total-summary d-flex flex-column align-items-start">
-                          <div class="registration-dashboard-total-heading d-flex align-items-center gap-2">
-                            <span class="registration-dashboard-kpi-icon"><i class="bi bi-cash-stack" aria-hidden="true"></i></span>
-                            <div class="registration-dashboard-kpi-label text-nowrap" data-i18n="registration_dashboard_kpi_total_and_paid">Total</div>
-                          </div>
-                          <div class="registration-dashboard-kpi-value" id="organizerDashboardTotalAmountValue">EUR 0.00</div>
-                        </div>
-                        <dl class="registration-finance-breakdown" id="organizerDashboardTotalBreakdown" aria-live="polite"></dl>
-                      </div>
-                    </div>
-                    <div class="card registration-dashboard-stat-card registration-dashboard-finance-card" data-finance="paid">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-copy">
-                            <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_paid_label">Pagado</div>
-                          </div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-check2-circle"></i></span>
-                        </div>
-                        <div class="registration-dashboard-kpi-value" id="organizerDashboardPaidAmountValue">EUR 0.00</div>
-                      </div>
-                    </div>
-                    <div class="card registration-dashboard-stat-card registration-dashboard-finance-card" data-finance="pending">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-copy">
-                            <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_pending_payment">Pdte. de pago</div>
-                          </div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-wallet2"></i></span>
-                        </div>
-                        <div class="registration-dashboard-kpi-value" id="organizerDashboardPendingAmountValue">EUR 0.00</div>
-                      </div>
-                    </div>
-                    <div class="card registration-dashboard-stat-card registration-dashboard-finance-card" data-finance="validation">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-payment-card" data-dashboard-source="api" data-payment="validation">
+                        <div class="registration-dashboard-amount-summary">
                           <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_payments_pending_validation">Pagos pdte. validar</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-receipt-cutoff"></i></span>
+                          <div class="registration-dashboard-kpi-value" id="organizerDashboardPendingValidationPaymentsApiValue">—</div>
                         </div>
-                        <div class="registration-dashboard-kpi-value" id="organizerDashboardPendingValidationPaymentsValue">0</div>
+                        <div class="registration-dashboard-kpi-meta" id="organizerDashboardPendingValidationPaymentsApiMeta"></div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                      </div>
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-payment-card" data-dashboard-source="api" data-payment="rejected">
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_payments_rejected">Pagos rechazados</div>
+                          <div class="registration-dashboard-kpi-value" id="organizerDashboardRejectedPaymentsApiValue">—</div>
+                        </div>
+                        <div class="registration-dashboard-kpi-meta" id="organizerDashboardRejectedPaymentsApiMeta"></div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                      </div>
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-payment-card" data-dashboard-source="api" data-payment="invoiced">
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="registration_payments_total_invoiced">Total facturado</div>
+                          <div class="registration-dashboard-kpi-value" id="organizerDashboardInvoicedAmountApiValue">&#8212;</div>
+                        </div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
                       </div>
                     </div>
-                  </div>
+                  </section>
+
+
 
                   <div class="registration-dashboard-panels mt-4">
-                    <div class="card registration-dashboard-panel-card registration-dashboard-panel-wide d-none">
-                      <div class="card-header">
-                        <div class="fw-semibold" data-i18n="registration_dashboard_chart_status">NÃºmero de inscripciones por estado</div>
-                      </div>
-                      <div class="card-body">
-                        <div id="organizerDashboardStatusChart" class="registration-dashboard-chart registration-dashboard-chart-small"></div>
-                      </div>
-                    </div>
-                    <div class="card registration-dashboard-panel-card registration-dashboard-panel-wide">
-                      <div class="card-header">
-                        <div class="fw-semibold" data-i18n="registration_dashboard_chart_categories">Inscripciones por categorÃ­a / estilo</div>
-                      </div>
-                      <div class="card-body">
-                        <div id="organizerDashboardCategoryChart" class="registration-dashboard-chart"></div>
-                      </div>
-                    </div>
                     <div class="card registration-dashboard-panel-card registration-dashboard-panel-wide">
                       <div class="card-header">
                         <div class="fw-semibold" data-i18n="registration_dashboard_chart_registrations_per_day">Inscripciones por dÃ­a</div>
@@ -295,133 +462,327 @@
                 </div>
 
                 <div id="registrationSchoolDashboard" class="d-none">
-                  <div class="registration-dashboard-summary-grid">
-                    <div class="card registration-dashboard-stat-card">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
+                  <div class="registration-dashboard-overview-grid">
+                    <section class="registration-dashboard-overview-card registration-dashboard-overview-card--registrations" data-dashboard-source="api" aria-labelledby="schoolDashboardRegistrationStatesTitle">
+                      <div class="registration-dashboard-registration-total">
+                        <h2 id="schoolDashboardRegistrationStatesTitle" class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_registrations">Inscripciones</h2>
+                        <div class="registration-dashboard-kpi-value" id="schoolDashboardRegistrationsApiValue">—</div>
+                      </div>
+                      <div class="registration-dashboard-registration-states">
+                        <div class="registration-dashboard-state-metric" data-status="CRE">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_status_creation">En creación</div>
+                          <div class="registration-dashboard-state-value" id="schoolDashboardStatusCreApiValue">—</div>
+                        </div>
+                        <div class="registration-dashboard-state-metric" data-status="PEN">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_status_pending">Pendiente de validación</div>
+                          <div class="registration-dashboard-state-value" id="schoolDashboardStatusPenApiValue">—</div>
+                        </div>
+                        <div class="registration-dashboard-state-metric" data-status="VAL">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_status_validated">Validada</div>
+                          <div class="registration-dashboard-state-value" id="schoolDashboardStatusValApiValue">—</div>
+                        </div>
+                        <div class="registration-dashboard-state-metric" data-status="REJ">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_status_rejected">Rechazada</div>
+                          <div class="registration-dashboard-state-value" id="schoolDashboardStatusRejApiValue">—</div>
+                        </div>
+                      </div>
+                      <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                    </section>
+                    <div class="registration-dashboard-overview-card" data-dashboard-source="api">
+                      <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_participants">Participantes</div>
+                      <div class="registration-dashboard-kpi-value" id="schoolDashboardParticipantsApiValue">—</div>
+                      <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                    </div>
+                  </div>
+
+                  <div class="registration-dashboard-state-groups mt-4">
+                    <section class="registration-dashboard-states-panel" data-dashboard-source="api" data-dashboard-workshop-states hidden aria-labelledby="schoolDashboardBookingStatesTitle">
+                      <h2 id="schoolDashboardBookingStatesTitle" data-i18n="registration_dashboard_workshops_extras">Workshops y extras</h2>
+                      <div class="registration-dashboard-booking-states">
+                        <div class="registration-dashboard-state-metric">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_workshops">Workshops</div>
+                          <div class="registration-dashboard-booking-values">
+                            <span class="registration-dashboard-booking-total">
+                              <span class="visually-hidden" data-i18n="registration_dashboard_kpi_total_and_paid">Total</span>
+                              <span class="registration-dashboard-state-value" id="schoolDashboardWorkshopsTotalApiValue">—</span>
+                            </span>
+                            <div class="registration-dashboard-booking-counts">
+                              <span class="registration-dashboard-booking-count" data-status="VAL">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_validated">Validadas</span>
+                                <span id="schoolDashboardWorkshopsStatusValApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="PEN">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_pending">Pendientes</span>
+                                <span id="schoolDashboardWorkshopsStatusPenApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="REJ">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_rejected">Rechazadas</span>
+                                <span id="schoolDashboardWorkshopsStatusRejApiValue">—</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="registration-dashboard-state-metric">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_galas">Galas</div>
+                          <div class="registration-dashboard-booking-values">
+                            <span class="registration-dashboard-booking-total">
+                              <span class="visually-hidden" data-i18n="registration_dashboard_kpi_total_and_paid">Total</span>
+                              <span class="registration-dashboard-state-value" id="schoolDashboardGalasTotalApiValue">—</span>
+                            </span>
+                            <div class="registration-dashboard-booking-counts">
+                              <span class="registration-dashboard-booking-count" data-status="VAL">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_validated">Validadas</span>
+                                <span id="schoolDashboardGalasStatusValApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="PEN">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_pending">Pendientes</span>
+                                <span id="schoolDashboardGalasStatusPenApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="REJ">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_rejected">Rechazadas</span>
+                                <span id="schoolDashboardGalasStatusRejApiValue">—</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="registration-dashboard-state-metric">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_packs">Packs</div>
+                          <div class="registration-dashboard-booking-values">
+                            <span class="registration-dashboard-booking-total">
+                              <span class="visually-hidden" data-i18n="registration_dashboard_kpi_total_and_paid">Total</span>
+                              <span class="registration-dashboard-state-value" id="schoolDashboardPacksTotalApiValue">—</span>
+                            </span>
+                            <div class="registration-dashboard-booking-counts">
+                              <span class="registration-dashboard-booking-count" data-status="VAL">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_validated">Validadas</span>
+                                <span id="schoolDashboardPacksStatusValApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="PEN">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_pending">Pendientes</span>
+                                <span id="schoolDashboardPacksStatusPenApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="REJ">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_rejected">Rechazadas</span>
+                                <span id="schoolDashboardPacksStatusRejApiValue">—</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="registration-dashboard-state-metric">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_extras">Extras</div>
+                          <div class="registration-dashboard-booking-values">
+                            <span class="registration-dashboard-booking-total">
+                              <span class="visually-hidden" data-i18n="registration_dashboard_kpi_total_and_paid">Total</span>
+                              <span class="registration-dashboard-state-value" id="schoolDashboardExtrasTotalApiValue">—</span>
+                            </span>
+                            <div class="registration-dashboard-booking-counts">
+                              <span class="registration-dashboard-booking-count" data-status="VAL">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_validated">Validadas</span>
+                                <span id="schoolDashboardExtrasStatusValApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="PEN">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_pending">Pendientes</span>
+                                <span id="schoolDashboardExtrasStatusPenApiValue">—</span>
+                              </span>
+                              <span class="registration-dashboard-booking-count" data-status="REJ">
+                                <span class="registration-dashboard-booking-status-label" data-i18n="registration_dashboard_booking_rejected">Rechazadas</span>
+                                <span id="schoolDashboardExtrasStatusRejApiValue">—</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                    </section>
+                  </div>
+
+                  <section class="registration-dashboard-states-panel registration-dashboard-amounts-section mt-4" aria-labelledby="schoolDashboardAmountsTitle">
+                    <h2 id="schoolDashboardAmountsTitle" data-i18n="registration_dashboard_amounts">Importes</h2>
+                    <div class="registration-dashboard-amounts-grid">
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api" data-amount="total">
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_total_and_paid">Total</div>
+                          <div class="registration-dashboard-kpi-value" id="schoolDashboardTotalAmountApiValue">—</div>
+                        </div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                      </div>
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api">
+                        <div class="registration-dashboard-amount-summary">
                           <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_registrations">Inscripciones</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-journal-check"></i></span>
+                          <div class="registration-dashboard-kpi-value" id="schoolDashboardRegistrationsAmountApiValue">—</div>
                         </div>
-                        <div class="registration-dashboard-kpi-value" id="schoolDashboardRegistrationsValue">0</div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="VAL">
+                            <dt data-i18n="registration_finance_validated">Validadas</dt>
+                            <dd id="schoolDashboardRegistrationsAmountValApiValue">—</dd>
+                          </div>
+                          <div data-status="PEN">
+                            <dt data-i18n="registration_finance_unvalidated">Sin validar</dt>
+                            <dd id="schoolDashboardRegistrationsAmountUnvalApiValue">—</dd>
+                          </div>
+                        </dl>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                      </div>
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api" data-dashboard-fee-amounts hidden>
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_fee">FEE</div>
+                          <div class="registration-dashboard-kpi-value" id="schoolDashboardFeeAmountApiValue">—</div>
+                        </div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="VAL">
+                            <dt data-i18n="registration_finance_validated">Validado</dt>
+                            <dd id="schoolDashboardFeeAmountValApiValue">—</dd>
+                          </div>
+                          <div data-status="PEN">
+                            <dt data-i18n="registration_finance_unvalidated">Sin validar</dt>
+                            <dd id="schoolDashboardFeeAmountUnvalApiValue">—</dd>
+                          </div>
+                        </dl>
+                        <div class="registration-dashboard-kpi-meta" id="schoolDashboardFeeAmountApiMeta"></div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                      </div>
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api" data-amount="discount" data-dashboard-workshop-amounts hidden>
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="extras_effective_discount_amount">Descuento efectivo</div>
+                          <div class="registration-dashboard-kpi-value" id="schoolDashboardDiscountEffectiveAmountApiValue">—</div>
+                        </div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="INFO">
+                            <dt data-i18n="registration_dashboard_discount_applied">Aplicado</dt>
+                            <dd id="schoolDashboardDiscountAppliedAmountApiValue">—</dd>
+                          </div>
+                        </dl>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
                       </div>
                     </div>
-                    <div class="card registration-dashboard-stat-card">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_participants">Participantes</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-people"></i></span>
+                    <div class="registration-dashboard-amounts-bookings" data-dashboard-workshop-amounts hidden>
+                      <div class="registration-dashboard-amounts-heading">
+                        <h3 data-i18n="registration_dashboard_workshops_extras">Workshops y extras</h3>
+                        <p data-i18n="registration_dashboard_amounts_bookings_note">El total incluye solo las reservas validadas.</p>
+                      </div>
+                      <div class="registration-dashboard-amounts-grid">
+                        <div class="registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_workshops">Workshops</div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="VAL">
+                            <dt data-i18n="registration_dashboard_booking_validated">Validadas</dt>
+                            <dd id="schoolDashboardWorkshopsAmountValApiValue">—</dd>
+                          </div>
+                          <div data-status="PEN">
+                            <dt data-i18n="registration_dashboard_booking_pending">Pendientes</dt>
+                            <dd id="schoolDashboardWorkshopsAmountPenApiValue">—</dd>
+                          </div>
+                          <div data-status="REJ">
+                            <dt data-i18n="registration_dashboard_booking_rejected">Rechazadas</dt>
+                            <dd id="schoolDashboardWorkshopsAmountRejApiValue">—</dd>
+                          </div>
+                        </dl>
+                          <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
                         </div>
-                        <div class="registration-dashboard-kpi-value" id="schoolDashboardParticipantsValue">0</div>
+                        <div class="registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_galas">Galas</div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="VAL">
+                            <dt data-i18n="registration_dashboard_booking_validated">Validadas</dt>
+                            <dd id="schoolDashboardGalasAmountValApiValue">—</dd>
+                          </div>
+                          <div data-status="PEN">
+                            <dt data-i18n="registration_dashboard_booking_pending">Pendientes</dt>
+                            <dd id="schoolDashboardGalasAmountPenApiValue">—</dd>
+                          </div>
+                          <div data-status="REJ">
+                            <dt data-i18n="registration_dashboard_booking_rejected">Rechazadas</dt>
+                            <dd id="schoolDashboardGalasAmountRejApiValue">—</dd>
+                          </div>
+                        </dl>
+                          <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                        </div>
+                        <div class="registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_packs">Packs</div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="VAL">
+                            <dt data-i18n="registration_dashboard_booking_validated">Validadas</dt>
+                            <dd id="schoolDashboardPacksAmountValApiValue">—</dd>
+                          </div>
+                          <div data-status="PEN">
+                            <dt data-i18n="registration_dashboard_booking_pending">Pendientes</dt>
+                            <dd id="schoolDashboardPacksAmountPenApiValue">—</dd>
+                          </div>
+                          <div data-status="REJ">
+                            <dt data-i18n="registration_dashboard_booking_rejected">Rechazadas</dt>
+                            <dd id="schoolDashboardPacksAmountRejApiValue">—</dd>
+                          </div>
+                        </dl>
+                          <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                        </div>
+                        <div class="registration-dashboard-state-metric registration-dashboard-amount-card" data-dashboard-source="api">
+                          <div class="registration-dashboard-state-label" data-i18n="registration_dashboard_kpi_extras">Extras</div>
+                        <dl class="registration-dashboard-amount-breakdown">
+                          <div data-status="VAL">
+                            <dt data-i18n="registration_dashboard_booking_validated">Validadas</dt>
+                            <dd id="schoolDashboardExtrasAmountValApiValue">—</dd>
+                          </div>
+                          <div data-status="PEN">
+                            <dt data-i18n="registration_dashboard_booking_pending">Pendientes</dt>
+                            <dd id="schoolDashboardExtrasAmountPenApiValue">—</dd>
+                          </div>
+                          <div data-status="REJ">
+                            <dt data-i18n="registration_dashboard_booking_rejected">Rechazadas</dt>
+                            <dd id="schoolDashboardExtrasAmountRejApiValue">—</dd>
+                          </div>
+                        </dl>
+                          <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                        </div>
                       </div>
                     </div>
-                    <div class="card registration-dashboard-stat-card registration-dashboard-alert-card">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_registrations_without_music">Inscripciones sin mÃºsica</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-exclamation-triangle"></i></span>
-                        </div>
-                        <div class="registration-dashboard-kpi-value" id="schoolDashboardRegistrationsWithoutMusicValue">0</div>
-                      </div>
-                    </div>
-                  </div>
+                  </section>
 
-                  <div class="registration-dashboard-status-grid mt-4">
-                    <div class="card registration-dashboard-stat-card registration-dashboard-status-card" data-status="CRE">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_status_creation">En creaciÃ³n</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-pencil-square"></i></span>
+                  <section class="registration-dashboard-states-panel registration-dashboard-payment-section mt-4" aria-labelledby="schoolDashboardPaymentsTitle">
+                    <h2 id="schoolDashboardPaymentsTitle" data-i18n="registration_tab_payments">Pagos</h2>
+                    <div class="registration-dashboard-payment-grid">
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-payment-card" data-dashboard-source="api" data-payment="paid">
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_paid_label">Pagado</div>
+                          <div class="registration-dashboard-kpi-value" id="schoolDashboardPaidAmountApiValue">—</div>
                         </div>
-                        <div class="registration-dashboard-kpi-value" id="schoolDashboardStatusCreValue">0</div>
+                        <div class="registration-dashboard-kpi-meta" id="schoolDashboardPaidAmountApiMeta"></div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
                       </div>
-                    </div>
-                    <div class="card registration-dashboard-stat-card registration-dashboard-status-card" data-status="PEN">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_status_pending">Pendiente de validaciÃ³n</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-hourglass-split"></i></span>
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-payment-card" data-dashboard-source="api" data-payment="pending">
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_pending_payment">Pdte. de pago</div>
+                          <div class="registration-dashboard-kpi-value" id="schoolDashboardPendingAmountApiValue">—</div>
                         </div>
-                        <div class="registration-dashboard-kpi-value" id="schoolDashboardStatusPenValue">0</div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
                       </div>
-                    </div>
-                    <div class="card registration-dashboard-stat-card registration-dashboard-status-card" data-status="VAL">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_status_validated">Validada</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-check2-circle"></i></span>
-                        </div>
-                        <div class="registration-dashboard-kpi-value" id="schoolDashboardStatusValValue">0</div>
-                      </div>
-                    </div>
-                    <div class="card registration-dashboard-stat-card registration-dashboard-status-card" data-status="REJ">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_status_rejected">Rechazada</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-x-circle"></i></span>
-                        </div>
-                        <div class="registration-dashboard-kpi-value" id="schoolDashboardStatusRejValue">0</div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="registration-dashboard-finance-grid mt-4">
-                    <div class="card registration-dashboard-stat-card registration-dashboard-finance-card" data-finance="total">
-                      <div class="card-body registration-dashboard-total-layout">
-                        <div class="registration-dashboard-total-summary d-flex flex-column align-items-start">
-                          <div class="registration-dashboard-total-heading d-flex align-items-center gap-2">
-                            <span class="registration-dashboard-kpi-icon"><i class="bi bi-cash-stack" aria-hidden="true"></i></span>
-                            <div class="registration-dashboard-kpi-label text-nowrap" data-i18n="registration_dashboard_kpi_total_and_paid">Total</div>
-                          </div>
-                          <div class="registration-dashboard-kpi-value" id="schoolDashboardTotalAmountValue">EUR 0.00</div>
-                        </div>
-                        <dl class="registration-finance-breakdown" id="schoolDashboardTotalBreakdown" aria-live="polite"></dl>
-                      </div>
-                    </div>
-                    <div class="card registration-dashboard-stat-card registration-dashboard-finance-card" data-finance="paid">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-copy">
-                            <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_paid_label">Pagado</div>
-                            <div class="registration-dashboard-kpi-meta" id="schoolDashboardPaidAmountMeta">0 Pagos validados</div>
-                          </div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-check2-circle"></i></span>
-                        </div>
-                        <div class="registration-dashboard-kpi-value" id="schoolDashboardPaidAmountValue">EUR 0.00</div>
-                      </div>
-                    </div>
-                    <div class="card registration-dashboard-stat-card registration-dashboard-finance-card" data-finance="pending">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                          <div class="registration-dashboard-kpi-copy">
-                            <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_pending_payment">Pdte. de pago</div>
-                            <div class="registration-dashboard-kpi-meta" id="schoolDashboardPendingAmountMeta">0 Inscripciones</div>
-                          </div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-wallet2"></i></span>
-                        </div>
-                        <div class="registration-dashboard-kpi-value" id="schoolDashboardPendingAmountValue">EUR 0.00</div>
-                      </div>
-                    </div>
-                    <div class="card registration-dashboard-stat-card registration-dashboard-finance-card" data-finance="validation">
-                      <div class="card-body">
-                        <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-payment-card" data-dashboard-source="api" data-payment="validation">
+                        <div class="registration-dashboard-amount-summary">
                           <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_payments_pending_validation">Pagos pdte. validar</div>
-                          <span class="registration-dashboard-kpi-icon"><i class="bi bi-receipt-cutoff"></i></span>
+                          <div class="registration-dashboard-kpi-value" id="schoolDashboardPendingValidationPaymentsApiValue">—</div>
                         </div>
-                        <div class="registration-dashboard-kpi-value" id="schoolDashboardPendingValidationPaymentsValue">0</div>
+                        <div class="registration-dashboard-kpi-meta" id="schoolDashboardPendingValidationPaymentsApiMeta"></div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                      </div>
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-payment-card" data-dashboard-source="api" data-payment="rejected">
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_payments_rejected">Pagos rechazados</div>
+                          <div class="registration-dashboard-kpi-value" id="schoolDashboardRejectedPaymentsApiValue">—</div>
+                        </div>
+                        <div class="registration-dashboard-kpi-meta" id="schoolDashboardRejectedPaymentsApiMeta"></div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
+                      </div>
+                      <div class="registration-dashboard-overview-card registration-dashboard-state-metric registration-dashboard-payment-card" data-dashboard-source="api" data-payment="invoiced">
+                        <div class="registration-dashboard-amount-summary">
+                          <div class="registration-dashboard-kpi-label" data-i18n="registration_payments_total_invoiced">Total facturado</div>
+                          <div class="registration-dashboard-kpi-value" id="schoolDashboardInvoicedAmountApiValue">&#8212;</div>
+                        </div>
+                        <span class="registration-dashboard-api-note" data-dashboard-api-note aria-live="polite"></span>
                       </div>
                     </div>
-                  </div>
+                  </section>
 
-                  <div class="registration-dashboard-panels mt-4">
-                    <div class="card registration-dashboard-panel-card registration-dashboard-panel-wide">
-                      <div class="card-header">
-                        <div class="fw-semibold" data-i18n="registration_dashboard_chart_categories">Inscripciones por categorÃ­a / estilo</div>
-                      </div>
-                      <div class="card-body">
-                        <div id="schoolDashboardCategoryChart" class="registration-dashboard-chart"></div>
-                      </div>
-                    </div>
-                  </div>
+
+
                 </div>
               </div>
             </div>
@@ -1015,78 +1376,7 @@
             </div>
             <div class="tab-pane fade" id="payments" role="tabpanel">
               <div class="registration-dashboard-shell">
-                <div id="registrationExtrasFinance" class="registration-extras d-none mb-3" aria-live="polite"></div>
-                <div class="registration-dashboard-finance-grid">
-                  <div class="card registration-dashboard-stat-card registration-dashboard-finance-card registration-payments-summary-card registration-payments-summary-card--combined" data-finance="fee">
-                    <div class="card-body">
-                      <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                        <div class="registration-payments-combined-metrics">
-                          <div class="registration-payments-combined-metric d-none" id="registrationPaymentsFeeSummary">
-                            <div class="registration-dashboard-kpi-label" data-i18n="registration_payments_total_fee">Total fee</div>
-                            <div class="registration-dashboard-kpi-meta" id="registrationPaymentsFeeMeta">0 Participants</div>
-                            <div class="registration-dashboard-kpi-value" id="registrationPaymentsFeeValue">EUR 0.00</div>
-                            <dl class="registration-finance-breakdown" id="registrationPaymentsFeeBreakdown" aria-live="polite"></dl>
-                          </div>
-                          <div class="registration-payments-combined-metric">
-                            <div class="registration-dashboard-kpi-label" data-i18n="registration_payments_total_registrations">Total inscripciones</div>
-                            <div class="registration-dashboard-kpi-meta" id="registrationPaymentsAmountMeta">0 Registrations</div>
-                            <div class="registration-dashboard-kpi-value" id="registrationPaymentsAmountValue">EUR 0.00</div>
-                            <dl class="registration-finance-breakdown" id="registrationPaymentsAmountBreakdown" aria-live="polite"></dl>
-                          </div>
-                        </div>
-                        <span class="registration-dashboard-kpi-icon"><i class="bi bi-person-vcard"></i></span>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="card registration-dashboard-stat-card registration-dashboard-finance-card registration-payments-summary-card" data-finance="total">
-                    <div class="card-body">
-                      <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                        <div class="registration-dashboard-kpi-copy">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_payments_grand_total">Total</div>
-                        </div>
-                        <span class="registration-dashboard-kpi-icon"><i class="bi bi-cash-stack"></i></span>
-                      </div>
-                      <div class="registration-dashboard-kpi-value" id="registrationPaymentsTotalValue">EUR 0.00</div>
-                    </div>
-                  </div>
-                  <div class="card registration-dashboard-stat-card registration-dashboard-finance-card registration-payments-summary-card" data-finance="paid">
-                    <div class="card-body">
-                      <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                        <div class="registration-dashboard-kpi-copy">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_competitions_total_paid">Total pagado</div>
-                          <div class="registration-dashboard-kpi-meta" id="registrationPaymentsPaidMeta">0 Payments</div>
-                        </div>
-                        <span class="registration-dashboard-kpi-icon"><i class="bi bi-check2-circle"></i></span>
-                      </div>
-                      <div class="registration-dashboard-kpi-value" id="registrationPaymentsPaidValue">EUR 0.00</div>
-                    </div>
-                  </div>
-                  <div class="card registration-dashboard-stat-card registration-dashboard-finance-card registration-payments-summary-card" data-finance="pending">
-                    <div class="card-body">
-                      <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                        <div class="registration-dashboard-kpi-copy">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_dashboard_kpi_pending_payment">Pdte. de pago</div>
-                        </div>
-                        <span class="registration-dashboard-kpi-icon"><i class="bi bi-wallet2"></i></span>
-                      </div>
-                      <div class="registration-dashboard-kpi-value" id="registrationPaymentsPendingValue">EUR 0.00</div>
-                    </div>
-                  </div>
-                  <div class="card registration-dashboard-stat-card registration-dashboard-finance-card registration-payments-summary-card" data-finance="invoiced">
-                    <div class="card-body">
-                      <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                        <div class="registration-dashboard-kpi-copy">
-                          <div class="registration-dashboard-kpi-label" data-i18n="registration_payments_total_invoiced">Total facturado</div>
-                          <div class="registration-dashboard-kpi-meta" id="registrationPaymentsInvoicedMeta">0 Invoices</div>
-                        </div>
-                        <span class="registration-dashboard-kpi-icon"><i class="bi bi-receipt-cutoff"></i></span>
-                      </div>
-                      <div class="registration-dashboard-kpi-value" id="registrationPaymentsInvoicedValue">EUR 0.00</div>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="registration-payments-lists mt-3">
+                <div class="registration-payments-lists">
                   <div class="mb-3 d-none" id="registrationPaymentInstructions">
                     <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#registrationPaymentInstructionsModal">
                       <i class="bi bi-info-circle me-1"></i><span data-i18n="registration_payment_instructions">INSTRUCCIONES DE PAGO</span>
@@ -2567,23 +2857,6 @@
     </div>
   </div>
 
-  <div class="modal fade" id="organizerDashboardMissingItemsModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-sm modal-dialog-scrollable">
-      <div class="modal-content">
-        <div class="modal-header">
-          <h5 class="modal-title" id="organizerDashboardMissingItemsModalTitle">Listado</h5>
-          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-        </div>
-        <div class="modal-body">
-          <ul class="list-group list-group-flush registration-dashboard-missing-list" id="organizerDashboardMissingItemsModalList"></ul>
-          <p class="text-body-secondary small mb-0 d-none" id="organizerDashboardMissingItemsModalEmpty" data-i18n="registration_dashboard_no_data">No hay datos disponibles.</p>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" data-i18n="close">Cerrar</button>
-        </div>
-      </div>
-    </div>
-  </div>
 
   <div id="footer"></div>
 
@@ -2597,12 +2870,13 @@
   <script src="js/common.js?v=20261124-1"></script>
   <script src="utils/countries.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.min.js"></script>
-  <script src="js/registration.js?v=20261127-2"></script>
-  <script src="js/registration-quotas.js?v=20261126-5"></script>
+  <script src="js/registration.js?v=20261129-18"></script>
+  <script src="js/registration-dashboard-api.js?v=20261129-18"></script>
+  <script src="js/registration-quotas.js?v=20261129-14"></script>
   <script src="js/registration-supplements.js?v=20261123-2"></script>
-  <script src="js/registration-extras.js?v=20261127-1"></script>
-  <script src="js/registration-competitions.js?v=20261127-1"></script>
-  <script src="js/registration-payments.js?v=20261127-1"></script>
+  <script src="js/registration-extras.js?v=20261129-14"></script>
+  <script src="js/registration-competitions.js?v=20261129-14"></script>
+  <script src="js/registration-payments.js?v=20261129-15"></script>
 
 </body></html>
 

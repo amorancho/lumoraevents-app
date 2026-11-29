@@ -522,6 +522,45 @@
   gap: 1rem;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
 }
+.registration-content .registration-dashboard-comparison-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
+}
+.registration-dashboard-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--lm-space-2);
+  min-width: 0;
+}
+.registration-dashboard-comparison-card { min-width: 0; }
+#dashboard .registration-dashboard-comparison-card .card-body {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--lm-space-3);
+}
+#dashboard .registration-dashboard-comparison-card .card-body > .d-flex { flex: 0 1 auto; }
+.registration-dashboard-comparison-card .registration-dashboard-kpi-value {
+  margin-left: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.registration-dashboard-comparison-card .registration-dashboard-kpi-label { overflow-wrap: anywhere; }
+.registration-dashboard-source {
+  align-self: flex-start;
+  padding: var(--lm-space-1) var(--lm-space-2);
+  border: 1px solid var(--lm-border-strong);
+  border-radius: var(--lm-radius-pill);
+  color: var(--lm-text-muted);
+  font-size: .65rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+[data-dashboard-source="api"] .registration-dashboard-source {
+  border-color: var(--lm-cyan);
+  color: var(--lm-cyan);
+}
+.registration-dashboard-api-note { color: var(--lm-text-muted); font-size: var(--lm-font-card-meta); }
+.registration-dashboard-api-note:empty { display: none; }
+[data-api-state="error"] .registration-dashboard-api-note { color: var(--lm-warning); }
 .registration-payments-shared-filter-bar {
   display: flex;
   flex-wrap: wrap;
@@ -596,13 +635,6 @@
   line-height: 1;
   white-space: nowrap;
 }
-.registration-dashboard-kpi-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-left: auto;
-  flex-shrink: 0;
-}
 .registration-dashboard-kpi-meta {
   font-size: 0.68rem;
   font-weight: 600;
@@ -612,34 +644,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.registration-dashboard-kpi-alert-btn {
-  width: 2rem;
-  height: 2rem;
-  border: 0;
-  border-radius: 0.75rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(255, 193, 7, 0.18);
-  color: #8a5a00;
-  box-shadow: inset 0 0 0 1px rgba(138, 90, 0, 0.08);
-  transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
-}
-.registration-dashboard-kpi-alert-btn:hover:not(:disabled),
-.registration-dashboard-kpi-alert-btn:focus-visible:not(:disabled) {
-  background: rgba(255, 193, 7, 0.28);
-  color: #6f4800;
-  transform: translateY(-1px);
-}
-.registration-dashboard-kpi-alert-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-  transform: none;
-}
-.registration-dashboard-missing-list {
-  max-height: 18rem;
-  overflow-y: auto;
 }
 .registration-dashboard-kpi-icon {
   order: -1;
@@ -3141,8 +3145,6 @@
 .registration-content .registration-dashboard-panel-card.card { background: transparent; }
 .registration-dashboard-panel-card .card-body { min-width: 0; overflow-x: auto; }
 .registration-dashboard-kpi-icon { color: var(--lm-blue); background: #122b42; }
-.registration-dashboard-kpi-alert-btn { border: 1px solid #8c681e; color: var(--lm-warning); background: #302817; }
-.registration-dashboard-kpi-alert-btn:hover:not(:disabled), .registration-dashboard-kpi-alert-btn:focus-visible:not(:disabled) { color: var(--lm-text); background: #4a371c; }
 .registration-dashboard-status-card[data-status="CRE"], .registration-dashboard-finance-card[data-finance="total"] { background: linear-gradient(135deg, #122b42, var(--lm-surface)); }
 .registration-dashboard-status-card[data-status="PEN"], .registration-dashboard-finance-card[data-finance="pending"], .registration-dashboard-finance-card[data-finance="fee"], .registration-dashboard-finance-card[data-finance="validation"] { background: linear-gradient(135deg, #302817, var(--lm-surface)); }
 .registration-dashboard-status-card[data-status="VAL"], .registration-dashboard-finance-card[data-finance="paid"] { background: linear-gradient(135deg, #0b302e, var(--lm-surface)); }
@@ -3585,13 +3587,25 @@
 .registration-dashboard-total-heading .registration-dashboard-kpi-label {
   white-space: nowrap;
 }
+.registration-dashboard-comparison-total {
+  grid-column: 1 / -1;
+}
+#dashboard .registration-dashboard-comparison-total .registration-dashboard-total-layout {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "summary" "breakdown";
+  align-items: start;
+  gap: var(--lm-space-3);
+}
+.registration-dashboard-comparison-total .registration-finance-breakdown {
+  overflow-wrap: anywhere;
+}
 #dashboard .registration-dashboard-total-summary .registration-dashboard-kpi-value {
   margin-left: 0;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 @media (max-width: 575px) {
-  #dashboard .registration-dashboard-finance-card[data-finance="total"] {
+  #dashboard .registration-dashboard-finance-card[data-finance="total"]:not(.registration-dashboard-comparison-card) {
     grid-column: 1 / -1;
   }
 }
@@ -3616,4 +3630,377 @@
   margin: 0;
   color: var(--lm-text);
   font-weight: 600;
+}
+
+/* Keep each Front/API pair together on narrow screens. */
+@media (max-width: 767.98px) {
+  .registration-content .registration-dashboard-comparison-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Give registration totals and their status breakdown most of the overview space. */
+#dashboard .registration-dashboard-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--lm-space-2);
+  min-width: 0;
+}
+.registration-dashboard-overview-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--lm-space-1);
+  padding: var(--lm-space-3);
+  border: 1px solid var(--lm-border);
+  border-radius: var(--lm-radius-sm);
+  background: var(--lm-surface);
+  box-shadow: var(--lm-shadow-sm);
+}
+.registration-dashboard-overview-card[hidden] { display: none; }
+.registration-dashboard-payment-card { box-shadow: none; }
+.registration-dashboard-amount-card { box-shadow: none; }
+#dashboard :is(.registration-dashboard-amounts-section, .registration-dashboard-payment-section) { gap: var(--lm-space-2); }
+.registration-dashboard-payment-section .registration-dashboard-payment-card {
+  min-height: 0;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lm-space-1) var(--lm-space-3);
+  padding: var(--lm-space-2) var(--lm-space-3);
+}
+.registration-dashboard-payment-card > .registration-dashboard-kpi-meta {
+  flex: 1 1 6rem;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.registration-dashboard-payment-card > .registration-dashboard-api-note { flex: 1 1 100%; }
+.registration-dashboard-amounts-section .registration-dashboard-amount-card {
+  min-height: 0;
+  padding: var(--lm-space-2) var(--lm-space-3);
+}
+.registration-dashboard-amounts-section > .registration-dashboard-amounts-grid > .registration-dashboard-amount-card:not([data-amount="total"]) {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lm-space-1) var(--lm-space-3);
+}
+.registration-dashboard-amount-summary {
+  display: flex;
+  flex: 1 1 8rem;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--lm-space-1);
+}
+.registration-dashboard-amounts-section > .registration-dashboard-amounts-grid > .registration-dashboard-amount-card > .registration-dashboard-amount-breakdown {
+  flex: 1 1 8.5rem;
+  min-width: 0;
+}
+.registration-dashboard-amount-card > :is(.registration-dashboard-kpi-meta, .registration-dashboard-api-note) {
+  flex: 1 1 100%;
+}
+#dashboard .registration-dashboard-amount-card[data-amount="total"] {
+  align-items: center;
+  justify-content: center;
+  gap: var(--lm-space-2);
+  text-align: center;
+}
+#dashboard .registration-dashboard-amount-card[data-amount="total"] .registration-dashboard-amount-summary {
+  flex: 0 1 auto;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--lm-space-2);
+}
+#dashboard .registration-dashboard-amount-card[data-amount="total"] .registration-dashboard-kpi-value {
+  max-width: 100%;
+  font-size: clamp(1.75rem, 2.4vw, 2rem);
+  font-weight: 800;
+  letter-spacing: -.025em;
+  line-height: 1.1;
+}
+.registration-dashboard-amounts-section [hidden] { display: none; }
+.registration-dashboard-amounts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--lm-space-2);
+}
+.registration-dashboard-amounts-bookings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lm-space-2);
+  padding-top: var(--lm-space-2);
+  border-top: 1px solid var(--lm-border);
+}
+.registration-dashboard-amounts-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--lm-space-1) var(--lm-space-3);
+}
+.registration-dashboard-amounts-heading h3 {
+  margin: 0;
+  font-size: var(--lm-font-card-body);
+  font-weight: 600;
+}
+.registration-dashboard-amounts-heading p {
+  margin: 0;
+  color: var(--lm-text-muted);
+  font-size: var(--lm-font-table-header);
+}
+.registration-dashboard-amount-breakdown {
+  display: grid;
+  gap: var(--lm-space-1);
+  margin: 0;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+.registration-dashboard-amount-breakdown > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--lm-space-1) var(--lm-space-2);
+  min-width: 0;
+}
+.registration-dashboard-amount-breakdown dt {
+  color: var(--lm-text-muted);
+  font-size: var(--lm-font-table-header);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.registration-dashboard-amount-breakdown dd {
+  max-width: 100%;
+  margin: 0;
+  color: var(--lm-text);
+  font-size: var(--lm-font-data);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.registration-dashboard-amounts-bookings .registration-dashboard-amount-card {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lm-space-1) var(--lm-space-3);
+}
+.registration-dashboard-amounts-bookings .registration-dashboard-state-label {
+  flex: 0 1 4.25rem;
+}
+.registration-dashboard-amounts-bookings .registration-dashboard-amount-breakdown {
+  flex: 1 1 16rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--lm-space-2);
+  min-width: 0;
+}
+.registration-dashboard-amounts-bookings .registration-dashboard-amount-breakdown > div {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+}
+.registration-dashboard-amount-breakdown [data-status="VAL"] dd { color: var(--lm-green); }
+.registration-dashboard-amount-breakdown [data-status="PEN"] dd { color: var(--lm-warning); }
+.registration-dashboard-amount-breakdown [data-status="REJ"] dd { color: var(--lm-danger); }
+#dashboard .registration-dashboard-amount-card[data-amount="discount"] .registration-dashboard-kpi-value { color: var(--lm-purple); }
+.registration-dashboard-payment-grid {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--lm-space-2);
+}
+#dashboard .registration-dashboard-payment-card[data-payment="paid"] .registration-dashboard-kpi-value { color: var(--lm-green); }
+#dashboard .registration-dashboard-payment-card:is([data-payment="pending"], [data-payment="validation"]) .registration-dashboard-kpi-value { color: var(--lm-warning); }
+#dashboard .registration-dashboard-payment-card[data-payment="rejected"] .registration-dashboard-kpi-value { color: var(--lm-danger); }
+#dashboard .registration-dashboard-overview-card .registration-dashboard-kpi-label {
+  flex: 0 1 auto;
+  font-size: var(--lm-font-table-header);
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.3;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+#dashboard .registration-dashboard-overview-card .registration-dashboard-kpi-value {
+  margin: 0;
+  font-size: clamp(1.25rem, 1.7vw, 1.5rem);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.registration-dashboard-overview-card--registrations {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, .85fr) minmax(0, 4fr);
+  align-items: stretch;
+  gap: var(--lm-space-2);
+}
+.registration-dashboard-registration-total {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--lm-space-1);
+}
+.registration-dashboard-registration-total h2 { margin: 0; }
+.registration-dashboard-overview-card--registrations .registration-dashboard-registration-states {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-inline-start: var(--lm-space-2);
+  border-inline-start: 1px solid var(--lm-border);
+}
+.registration-dashboard-overview-card--registrations .registration-dashboard-state-metric {
+  min-height: 0;
+  gap: var(--lm-space-1);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.registration-dashboard-overview-card--registrations > .registration-dashboard-api-note {
+  grid-column: 1 / -1;
+}
+.registration-dashboard-overview-card > .registration-dashboard-api-note:empty {
+  display: none;
+}
+@media (min-width: 576px) {
+  #dashboard .registration-dashboard-overview-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 4fr) minmax(0, 1fr);
+    align-items: stretch;
+  }
+  #dashboard #registrationSchoolDashboard .registration-dashboard-overview-grid {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 1fr);
+  }
+  .registration-dashboard-overview-card--registrations {
+    grid-column: auto;
+  }
+  .registration-dashboard-overview-card--registrations .registration-dashboard-registration-states {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 575.98px) {
+  .registration-dashboard-overview-card--registrations {
+    order: -1;
+  }
+}
+
+.registration-dashboard-state-groups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--lm-space-3);
+  min-width: 0;
+}
+.registration-dashboard-state-groups:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.registration-dashboard-states-panel {
+  display: flex;
+  flex: 1 1 27rem;
+  min-width: min(100%, 27rem);
+  max-width: 100%;
+  flex-direction: column;
+  gap: var(--lm-space-3);
+  padding: var(--lm-space-3);
+  border: 1px solid var(--lm-border);
+  border-radius: var(--lm-radius-md);
+  color: var(--lm-text);
+  background: var(--lm-surface);
+  box-shadow: var(--lm-shadow-sm);
+}
+.registration-dashboard-states-panel[data-dashboard-workshop-states] {
+  flex-basis: 37rem;
+  min-width: min(100%, 37rem);
+}
+.registration-dashboard-states-panel[hidden] { display: none; }
+.registration-dashboard-states-panel h2 {
+  margin: 0;
+  font-size: var(--lm-font-card-body);
+  font-weight: 700;
+  line-height: 1.3;
+}
+.registration-dashboard-registration-states,
+.registration-dashboard-booking-states {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: var(--lm-space-2);
+}
+.registration-dashboard-state-metric {
+  display: flex;
+  min-width: 0;
+  min-height: 5.5rem;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--lm-space-2);
+  padding: var(--lm-space-3);
+  border: 1px solid var(--lm-border);
+  border-radius: var(--lm-radius-sm);
+  background: var(--lm-bg-elevated);
+}
+.registration-dashboard-state-label {
+  color: var(--lm-text-muted);
+  font-size: var(--lm-font-table-header);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.registration-dashboard-state-value {
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+.registration-dashboard-booking-values {
+  display: grid;
+  grid-template-columns: minmax(0, .5fr) minmax(0, 3fr);
+  align-items: end;
+  gap: var(--lm-space-2);
+  min-width: 0;
+}
+.registration-dashboard-booking-total { min-width: 0; color: var(--lm-text); }
+.registration-dashboard-booking-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: baseline;
+  gap: var(--lm-space-1);
+  min-width: 0;
+  padding-inline-start: var(--lm-space-2);
+  border-inline-start: 1px solid var(--lm-border-strong);
+}
+.registration-dashboard-booking-count {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lm-space-1);
+  min-width: 0;
+  font-size: var(--lm-font-data);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.registration-dashboard-booking-status-label {
+  color: var(--lm-text-muted);
+  font-size: var(--lm-font-table-header);
+  font-weight: 500;
+  line-height: 1.3;
+}
+.registration-dashboard-states-panel .registration-dashboard-booking-states {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+.registration-dashboard-state-metric[data-status="CRE"] .registration-dashboard-state-value { color: var(--lm-blue); }
+.registration-dashboard-state-metric[data-status="VAL"] .registration-dashboard-state-value,
+.registration-dashboard-booking-states [data-status="VAL"] { color: var(--lm-green); }
+.registration-dashboard-state-metric[data-status="PEN"] .registration-dashboard-state-value,
+.registration-dashboard-booking-states [data-status="PEN"] { color: var(--lm-warning); }
+.registration-dashboard-state-metric[data-status="REJ"] .registration-dashboard-state-value,
+.registration-dashboard-booking-states [data-status="REJ"] { color: var(--lm-danger); }
+@media (max-width: 575.98px) {
+  .registration-dashboard-payment-grid,
+  .registration-dashboard-registration-states,
+  .registration-dashboard-booking-states {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

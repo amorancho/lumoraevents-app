@@ -7,13 +7,18 @@ function initPaymentsTab(role) {
     return;
   }
 
+  const view = getRegistrationView('payments');
+  const registrationState = view.state;
+  const fetch = bindRegistrationViewRequest(view, window.fetch);
+  const fetchSchoolRecord = bindRegistrationViewRequest(view, window.fetchSchoolRecord);
+  const fetchEventSchools = bindRegistrationViewRequest(view, window.fetchEventSchools);
   pane.dataset.initialized = 'true';
 
   const isOrganizer = role === 'organizer';
   const paymentListEndpoint = '/api/registrations/payments';
   const paymentInstructionsEl = document.getElementById('registrationPaymentInstructions');
   const updatePaymentInstructionsVisibility = () => {
-    const hasInstructions = typeof hasRegistrationPaymentInstructions === 'function'
+    const hasInstructions = role === 'school' && typeof hasRegistrationPaymentInstructions === 'function'
       && hasRegistrationPaymentInstructions();
 
     paymentInstructionsEl?.classList.toggle('d-none', !hasInstructions);
@@ -21,20 +26,6 @@ function initPaymentsTab(role) {
 
   updatePaymentInstructionsVisibility();
   window.addEventListener('registration:payment-instructions-updated', updatePaymentInstructionsVisibility);
-
-  const summaryElements = {
-    feeSummary: document.getElementById('registrationPaymentsFeeSummary'),
-    feeValue: document.getElementById('registrationPaymentsFeeValue'),
-    feeMeta: document.getElementById('registrationPaymentsFeeMeta'),
-    amountValue: document.getElementById('registrationPaymentsAmountValue'),
-    amountMeta: document.getElementById('registrationPaymentsAmountMeta'),
-    totalValue: document.getElementById('registrationPaymentsTotalValue'),
-    paidValue: document.getElementById('registrationPaymentsPaidValue'),
-    paidMeta: document.getElementById('registrationPaymentsPaidMeta'),
-    invoicedValue: document.getElementById('registrationPaymentsInvoicedValue'),
-    invoicedMeta: document.getElementById('registrationPaymentsInvoicedMeta'),
-    pendingValue: document.getElementById('registrationPaymentsPendingValue')
-  };
 
   const sharedFilterElements = {
     organizerWrap: document.getElementById('registrationPaymentsSharedOrganizerFilter'),
@@ -183,18 +174,6 @@ function initPaymentsTab(role) {
   let activeDeleteDocumentType = 'PAY';
   let activeAmountDocumentId = '';
 
-  const getCategoryById = () => new Map(
-    (Array.isArray(registrationState.registrationCategories) ? registrationState.registrationCategories : [])
-      .map((item) => [`${item.id}`, item])
-  );
-
-  const getRoleRegistrations = () => {
-    const registrations = isOrganizer
-      ? registrationState.organizerRegistrations
-      : registrationState.registrations;
-    return Array.isArray(registrations) ? registrations : [];
-  };
-
   const formatInteger = (value) => new Intl.NumberFormat(getRegistrationLanguage()).format(Number(value) || 0);
 
   const formatBytes = (value) => {
@@ -245,177 +224,9 @@ function initPaymentsTab(role) {
     try {
       return await res.json();
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       return null;
     }
-  };
-
-  const getParticipantRegistrationCount = (participant) => {
-    const directCount = Number(
-      participant?.registrations_count
-      ?? participant?.registration_count
-      ?? participant?.num_registrations
-      ?? participant?.registrationsCount
-    );
-    if (Number.isFinite(directCount)) {
-      return { hasInfo: true, count: directCount };
-    }
-
-    if (Object.prototype.hasOwnProperty.call(participant || {}, 'reg_cat_sty')
-      || Object.prototype.hasOwnProperty.call(participant || {}, 'regCatSty')) {
-      const rawValue = `${participant?.reg_cat_sty ?? participant?.regCatSty ?? ''}`.trim();
-      if (!rawValue || rawValue.toUpperCase() === 'NULL') {
-        return { hasInfo: true, count: 0 };
-      }
-
-      return {
-        hasInfo: true,
-        count: rawValue.split('|').map((value) => value.trim()).filter(Boolean).length
-      };
-    }
-
-    return { hasInfo: false, count: 0 };
-  };
-
-  const getRegisteredParticipantsCount = (registrations, options = {}) => {
-    const relevantRegistrations = options.validatedOnly
-      ? (Array.isArray(registrations) ? registrations : []).filter((registration) => isRegistrationValidated(registration))
-      : (Array.isArray(registrations) ? registrations : []);
-    const participants = Array.isArray(options.participants)
-      ? options.participants
-      : (Array.isArray(registrationState.participants) ? registrationState.participants : []);
-
-    if (!options.validatedOnly && participants.length) {
-      let hasParticipantInfo = false;
-      const count = participants.reduce((total, participant) => {
-        const info = getParticipantRegistrationCount(participant);
-        hasParticipantInfo = hasParticipantInfo || info.hasInfo;
-        return total + (info.count > 0 ? 1 : 0);
-      }, 0);
-
-      if (hasParticipantInfo) {
-        return count;
-      }
-    }
-
-    const uniqueParticipantsCount = getUniqueRegistrationParticipantsCount(relevantRegistrations);
-    if (uniqueParticipantsCount !== null) {
-      return uniqueParticipantsCount;
-    }
-
-    return relevantRegistrations.reduce(
-      (sum, registration) => sum + getRegistrationParticipantsTotal(registration),
-      0
-    );
-  };
-
-  const buildMetrics = () => {
-    const registrations = getFilteredRegistrations();
-    const categoryById = getCategoryById();
-    const finance = buildRegistrationFinanceMetrics(registrations, {
-      categoryById,
-      useStoredTotalAmount: true
-    });
-    const feeMetrics = buildRegistrationFeeMetrics(registrations, categoryById, {
-      validatedOnly: false,
-      schoolId: isOrganizer ? getSelectedSchoolFilterId() : getUserFromToken()?.id
-    });
-    const totalFee = feeMetrics.totalFee;
-    const validatedPayments = getSchoolScopedPaymentRows().filter(
-      (payment) => getPaymentStatusValue(payment) === 'VAL'
-    );
-    const invoices = getSchoolScopedInvoiceRows();
-    const totalPaidAmount = validatedPayments.reduce(
-      (sum, payment) => sum + getDocumentAmountValue(payment),
-      0
-    );
-    const totalInvoicedAmount = invoices.reduce(
-      (sum, invoice) => sum + getDocumentAmountValue(invoice),
-      0
-    );
-    const summaryAccountId = getSelectedSchoolFilter() ? (getSelectedSchoolFilterId() || '__unresolved__') : null;
-    const extrasSummary = window.RegistrationExtras?.getFinanceSummary(summaryAccountId);
-    const extrasEnabled = window.RegistrationExtras?.enabled() === true;
-    const validatedFeeMetrics = buildRegistrationFeeMetrics(registrations, categoryById, {
-      schoolId: isOrganizer ? getSelectedSchoolFilterId() : getUserFromToken()?.id
-    });
-    const validatedFee = validatedFeeMetrics.totalFee;
-    // PEN and VAL are already in the account summary; draft/rejected rows and fees are not.
-    const confirmedAmount = buildRegistrationFinanceMetrics(registrations.filter(registration =>
-      ['PEN', 'VAL'].includes(getRegistrationStatusValue(registration))), { useStoredTotalAmount: true }).totalAmount;
-    const totalAmount = extrasEnabled
-      ? (extrasSummary ? extrasSummary.total_amount + finance.totalAmount - confirmedAmount + totalFee : null)
-      : totalFee + finance.totalAmount;
-    const registrationsAmount = finance.totalAmount;
-    const pendingAmount = totalAmount == null ? null : totalAmount - totalPaidAmount;
-
-    return {
-      finance,
-      registrationsAmount,
-      extrasSummary,
-      extrasEnabled,
-      feeMetrics,
-      feeBreakdown: {
-        validatedAmount: validatedFee,
-        unvalidatedAmount: totalFee - validatedFee,
-        validatedRegistrationsCount: validatedFeeMetrics.units,
-        unvalidatedRegistrationsCount: feeMetrics.units - validatedFeeMetrics.units
-      },
-      totalFee,
-      totalAmount,
-      totalPaidAmount,
-      validatedPaymentsCount: validatedPayments.length,
-      totalInvoicedAmount,
-      totalInvoicesCount: invoices.length,
-      pendingAmount
-    };
-  };
-
-  const updateSummary = (metrics) => {
-    const feeHidden = metrics.feeMetrics.type === 'NON';
-    summaryElements.feeSummary?.classList.toggle('d-none', feeHidden);
-    summaryElements.feeSummary?.closest('.registration-payments-summary-card')
-      ?.classList.toggle('registration-payments-summary-card--without-fee', feeHidden);
-    if (summaryElements.feeValue) {
-      summaryElements.feeValue.textContent = formatRegistrationCurrency(metrics.totalFee);
-    }
-    renderRegistrationFinanceBreakdown('registrationPaymentsFeeBreakdown', metrics.feeBreakdown);
-    if (summaryElements.feeMeta) {
-      const unitLabels = {
-        PAR: t('registration_dashboard_kpi_participants', 'Participants'),
-        REG: t('registration_dashboard_kpi_registrations', 'Registrations'),
-        SCH: t('registration_tab_schools', 'Schools / Individuals')
-      };
-      summaryElements.feeMeta.textContent = `${formatInteger(metrics.feeMetrics.units)} ${unitLabels[metrics.feeMetrics.type] || ''}`;
-    }
-    if (summaryElements.amountValue) {
-      summaryElements.amountValue.textContent = metrics.registrationsAmount == null ? '—' : formatRegistrationCurrency(metrics.registrationsAmount);
-    }
-    renderRegistrationFinanceBreakdown('registrationPaymentsAmountBreakdown', metrics.finance);
-    if (summaryElements.amountMeta) {
-      summaryElements.amountMeta.textContent = `${formatInteger(metrics.finance.totalRegistrationsCount)} ${t('registration_dashboard_kpi_registrations', 'Registrations')}`;
-    }
-    if (summaryElements.totalValue) {
-      summaryElements.totalValue.textContent = metrics.totalAmount == null ? '—' : formatRegistrationCurrency(metrics.totalAmount);
-    }
-    if (summaryElements.paidValue) {
-      summaryElements.paidValue.textContent = formatRegistrationCurrency(metrics.totalPaidAmount);
-    }
-    if (summaryElements.paidMeta) {
-      summaryElements.paidMeta.textContent = `${formatInteger(metrics.validatedPaymentsCount)} ${t('registration_payments_validated', 'Validated payments')}`;
-    }
-    if (summaryElements.invoicedValue) {
-      summaryElements.invoicedValue.textContent = formatRegistrationCurrency(metrics.totalInvoicedAmount);
-    }
-    if (summaryElements.invoicedMeta) {
-      summaryElements.invoicedMeta.textContent = `${formatInteger(metrics.totalInvoicesCount)} ${t('registration_tab_invoices', 'Invoices')}`;
-    }
-    if (summaryElements.pendingValue) {
-      summaryElements.pendingValue.textContent = metrics.pendingAmount == null ? '—' : formatRegistrationCurrency(metrics.pendingAmount);
-    }
-  };
-
-  const renderSummary = () => {
-    updateSummary(buildMetrics());
   };
 
   const getDocumentMessages = (documentType) => {
@@ -594,9 +405,6 @@ function initPaymentsTab(role) {
     (Array.isArray(registrationState.schools) ? registrationState.schools : []).forEach((school) => {
       addSchool(school?.id, getSchoolLabel(school));
     });
-    getRoleRegistrations().forEach((registration) => {
-      addSchool(getRegistrationSchoolId(registration), getRegistrationSchoolName(registration));
-    });
     paymentRows.forEach((payment) => {
       addSchool(getPaymentSchoolId(payment), getPaymentSchoolName(payment));
     });
@@ -605,32 +413,6 @@ function initPaymentsTab(role) {
     });
 
     return [...schoolMap.values()].sort((a, b) => a.label.localeCompare(b.label, locale, { sensitivity: 'base' }));
-  };
-
-  const getFilteredRegistrations = () => {
-    const registrations = getRoleRegistrations();
-    if (!isOrganizer) {
-      return registrations;
-    }
-
-    return registrations.filter((registration) => matchesSelectedSchool(
-      getRegistrationSchoolId(registration),
-      getRegistrationSchoolName(registration)
-    ));
-  };
-
-  const getFilteredParticipants = () => {
-    const participants = Array.isArray(registrationState.participants)
-      ? registrationState.participants
-      : [];
-    if (!isOrganizer) {
-      return participants;
-    }
-
-    return participants.filter((participant) => matchesSelectedSchool(
-      getRegistrationSchoolId(participant),
-      getRegistrationSchoolName(participant)
-    ));
   };
 
   const getSchoolScopedPaymentRows = () => {
@@ -845,6 +627,7 @@ function initPaymentsTab(role) {
 
       await downloadDocumentFromUrl(downloadInfo, documentType);
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       previewWindow?.close();
       showMessageModal(
         error.message || getDocumentDownloadError(documentType),
@@ -1340,13 +1123,13 @@ function initPaymentsTab(role) {
   const renderDocumentTables = () => {
     renderSharedOrganizerFilters();
     renderPaymentOrganizerFilters();
-    renderSummary();
     renderPaymentsTable();
     renderInvoicesTable();
   };
 
   const fetchDocumentTables = async (options = {}) => {
-    if (!['dashboard', 'payments'].includes(registrationNavigationState.activeKey)) return;
+    if (!view.active()) return;
+    const loadScope = view.capture();
     const showError = options.showError === true;
     const eventIdValue = getEvent()?.id;
     const requestId = ++activeDocumentsRequestId;
@@ -1369,14 +1152,15 @@ function initPaymentsTab(role) {
         throw new Error(data?.error || getDocumentMessages('PAY').loadError);
       }
 
-      if (requestId !== activeDocumentsRequestId || String(getEvent()?.id) !== String(eventIdValue)) {
+      if (requestId !== activeDocumentsRequestId || !view.current(loadScope) || String(getEvent()?.id) !== String(eventIdValue)) {
         return;
       }
 
       applyDocumentRows(Array.isArray(data) ? data : []);
       renderDocumentTables();
     } catch (error) {
-      if (requestId !== activeDocumentsRequestId || String(getEvent()?.id) !== String(eventIdValue)) {
+      if (error?.name === 'AbortError') return;
+      if (requestId !== activeDocumentsRequestId || !view.current(loadScope) || String(getEvent()?.id) !== String(eventIdValue)) {
         return;
       }
 
@@ -1904,6 +1688,7 @@ function initPaymentsTab(role) {
       await prepareCreateModal('PAY');
       createModal?.show();
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       showMessageModal(error.message || getDocumentMessages('PAY').loadError, t('error_title', 'Error'));
     }
   };
@@ -1916,6 +1701,7 @@ function initPaymentsTab(role) {
       await prepareCreateModal('INV');
       createModal?.show();
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       showMessageModal(error.message || getDocumentMessages('INV').loadError, t('error_title', 'Error'));
     }
   });
@@ -1935,6 +1721,7 @@ function initPaymentsTab(role) {
     try {
       await submitCreateDocument();
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       showMessageModal(
         error.message || getDocumentMessages(activeCreateDocumentType).saveError,
         t('error_title', 'Error')
@@ -1952,6 +1739,7 @@ function initPaymentsTab(role) {
     try {
       await submitAmountEdit();
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       showMessageModal(
         error.message || t('registration_payments_edit_amount_error', 'Error updating the amount.'),
         t('error_title', 'Error')
@@ -2014,6 +1802,7 @@ function initPaymentsTab(role) {
       try {
         await updatePaymentStatusById(paymentId, 'validate', actionButton);
       } catch (error) {
+      if (error?.name === 'AbortError') return;
         showMessageModal(
           error.message || t('registration_payment_validate_error', 'Error validating payment.'),
           t('error_title', 'Error')
@@ -2026,6 +1815,7 @@ function initPaymentsTab(role) {
       try {
         await updatePaymentStatusById(paymentId, 'reject', actionButton);
       } catch (error) {
+      if (error?.name === 'AbortError') return;
         showMessageModal(
           error.message || t('org_registrations_reject_error_request', 'Error rejecting the registration.'),
           t('error_title', 'Error')
@@ -2038,6 +1828,7 @@ function initPaymentsTab(role) {
       try {
         await removeDocumentById(paymentId, 'PAY', actionButton);
       } catch (error) {
+      if (error?.name === 'AbortError') return;
         showMessageModal(
           error.message || getDocumentMessages('PAY').removeError,
           t('error_title', 'Error')
@@ -2081,6 +1872,7 @@ function initPaymentsTab(role) {
       try {
         await removeDocumentById(paymentId, 'INV', actionButton);
       } catch (error) {
+      if (error?.name === 'AbortError') return;
         showMessageModal(
           error.message || getDocumentMessages('INV').removeError,
           t('error_title', 'Error')
@@ -2092,28 +1884,16 @@ function initPaymentsTab(role) {
   invoiceElements.tableBody.addEventListener('click', handleInvoiceAction);
   invoiceElements.mobileCards.addEventListener('click', handleInvoiceAction);
 
-  window.addEventListener('registration:participants-updated', () => {
-    renderSummary();
-  });
-  window.addEventListener('registration:config-updated', () => {
-    renderSummary();
-  });
-  window.addEventListener('registration:extras-finance-updated', renderSummary);
   window.addEventListener('registration:schools-updated', renderDocumentTables);
   window.addEventListener('registration:school-registrations-updated', renderDocumentTables);
   window.addEventListener('registration:organizer-registrations-updated', renderDocumentTables);
-  window.addEventListener('registration:panel-changed', (event) => {
-    // Every entry is a fresh GET. Leaving either view also invalidates pending responses.
-    activeDocumentsRequestId += 1;
-    if (['payments', 'dashboard'].includes(event?.detail?.key)) {
-      fetchDocumentTables({ showError: event.detail.key === 'payments' });
-    }
+  window.addEventListener('registration:panel-changed', event => {
+    if (event.detail?.key !== 'payments') activeDocumentsRequestId++;
   });
 
   const languageObserver = new MutationObserver(() => {
     renderSharedOrganizerFilters();
     renderPaymentOrganizerFilters();
-    renderSummary();
     renderPaymentsTable();
     renderInvoicesTable();
 
@@ -2134,4 +1914,13 @@ function initPaymentsTab(role) {
   });
 
   renderDocumentTables();
+  registerRegistrationViewLoader('payments', async () => {
+    const scope = view.capture();
+    await Promise.allSettled([
+      isOrganizer ? fetchEventSchools({ force: true }) : Promise.resolve(),
+      fetchDocumentTables({ showError: true })
+    ]);
+    if (view.current(scope)) renderDocumentTables();
+  });
+
 }
