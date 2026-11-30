@@ -804,7 +804,7 @@ function buildEventFormTabs(){
       appendNodeToTabContent(welcomeContent,node);
       return;
     }
-    if(nodeContainsIds(node,['visible_judges','visible_participants','visible_schedule','visible_results','visible_statistics','show_flags','send_stats_code','hide_judges','has_penalties','has_clubs','hide_school_info','criteria_per_judge','judge_feedback','judges_vis_results','judges_can_change_votes','has_masters','has_registrations','has_audience_voting','has_multiple_scenarios','show_results_details','show_only_podium','has_accreditations','registration_start','registration_end','reg_ws_start','reg_ws_end','music_extra_time','registration_fee_type','registration_fee_cost','registration_min_age','registration_finance','registration_not_new_school','registration_not_new_group','show_gender','registration_authorizations','registration_show_id_doc','has_workshops_services','min_styles','category_class_type','score_type','criteria_config','total_system','can_decide_positions','restrict_voting','results_filter','tied_positions'])){
+    if(nodeContainsIds(node,['visible_judges','visible_participants','visible_schedule','visible_results','visible_statistics','show_flags','send_stats_code','hide_judges','has_penalties','has_clubs','hide_school_info','criteria_per_judge','judge_feedback','judges_vis_results','judges_can_change_votes','has_masters','has_registrations','has_audience_voting','has_multiple_scenarios','show_results_details','show_only_podium','has_accreditations','registration_start','registration_end','reg_ws_start','reg_ws_end','music_extra_time','registration_fee_type','registration_fee_cost','registration_min_age','registration_finance','registration_not_new_school','registration_not_new_group','show_gender','registration_authorizations','registration_show_id_doc','has_workshops_services','has_galas','has_packs','has_extras','has_discounts','min_styles','category_class_type','score_type','criteria_config','total_system','can_decide_positions','restrict_voting','results_filter','tied_positions'])){
       appendNodeToTabContent(configContent,node);
       return;
     }
@@ -848,7 +848,7 @@ function rebuildEventDetailTabLayouts(configContent,registrationsContent){
     'visible_judges','visible_participants','visible_schedule','visible_results','visible_statistics',
     'show_flags','send_stats_code','hide_judges','judge_feedback','judges_vis_results','judges_can_change_votes','has_masters',
     'has_penalties','has_clubs','hide_school_info','has_registrations','has_audience_voting','has_multiple_scenarios','show_results_details','show_only_podium','has_accreditations','registration_start','registration_end','reg_ws_start','reg_ws_end','music_extra_time','registration_fee_type','registration_fee_cost','registration_min_age',
-    'registration_finance','registration_not_new_school','registration_not_new_group','show_gender','registration_authorizations','registration_show_id_doc','has_workshops_services','reg_price_per_pax','reg_individual','reg_quota','reg_import_source','reg_price_discount',
+    'registration_finance','registration_not_new_school','registration_not_new_group','show_gender','registration_authorizations','registration_show_id_doc','has_workshops_services','has_galas','has_packs','has_extras','has_discounts','reg_price_per_pax','reg_individual','reg_quota','reg_import_source','reg_price_discount',
     'category_class_type','score_type','criteria_config','total_system','criteria_per_judge',
     'min_styles','can_decide_positions','restrict_voting','results_filter',
     'tied_positions'
@@ -885,10 +885,13 @@ function rebuildEventDetailTabLayouts(configContent,registrationsContent){
     fields.registration_finance,fields.registration_not_new_school,fields.registration_not_new_group,fields.show_gender
   ],'col-12 col-md-6 col-lg-3');
   appendConfigRow(registrationsContent,[
-    fields.registration_authorizations,fields.registration_show_id_doc,fields.has_workshops_services,fields.reg_price_per_pax
+    fields.registration_authorizations,fields.registration_show_id_doc,fields.reg_price_per_pax
   ],'col-12 col-md-6 col-lg-3');
   appendConfigRow(registrationsContent,[fields.reg_individual,fields.reg_quota],'col-12 col-md-6 col-lg-3');
   appendConfigRow(registrationsContent,[fields.reg_import_source,fields.reg_price_discount],'col-12 col-md-6 col-lg-3');
+  appendConfigRow(registrationsContent,[
+    fields.has_workshops_services,fields.has_galas,fields.has_packs,fields.has_extras,fields.has_discounts
+  ],'col-12 col-md-6 col-lg');
   syncRegistrationsTabState();
 }
 
@@ -1336,7 +1339,7 @@ function populateEventForm(eventObj){
   document.getElementById('tied_positions').value=normalizeTiedPositionsValue(eventObj.tied_positions);
   document.getElementById('send_stats_code').value=normalizeSendStatsCodeValue(eventObj.send_stats_code);
   document.getElementById('judge_feedback').value=eventObj.judge_feedback;
-  ['visible','trial','visible_judges','visible_participants','visible_schedule','visible_results','visible_statistics','has_clubs','hide_school_info','has_penalties','has_registrations','has_audience_voting','has_multiple_scenarios','show_results_details','show_only_podium','has_accreditations','judges_vis_results','judges_can_change_votes','has_masters','show_flags','hide_judges','notice_active','registration_finance','registration_not_new_school','registration_not_new_group','show_gender','registration_authorizations','registration_show_id_doc','has_workshops_services'].forEach((id)=>{document.getElementById(id).checked=Number(eventObj[id])===1;});
+  ['visible','trial','visible_judges','visible_participants','visible_schedule','visible_results','visible_statistics','has_clubs','hide_school_info','has_penalties','has_registrations','has_audience_voting','has_multiple_scenarios','show_results_details','show_only_podium','has_accreditations','judges_vis_results','judges_can_change_votes','has_masters','show_flags','hide_judges','notice_active','registration_finance','registration_not_new_school','registration_not_new_group','show_gender','registration_authorizations','registration_show_id_doc','has_workshops_services','has_galas','has_packs','has_extras','has_discounts'].forEach((id)=>{document.getElementById(id).checked=Number(eventObj[id])===1;});
   document.getElementById('registration_start').value=eventObj.registration_start?String(eventObj.registration_start).slice(0,10):'';
   document.getElementById('registration_end').value=eventObj.registration_end?String(eventObj.registration_end).slice(0,10):'';
   document.getElementById('reg_ws_start').value=eventObj.reg_ws_start?String(eventObj.reg_ws_start).slice(0,10):'';
@@ -1530,6 +1533,10 @@ function collectEventFormData(){
     registration_authorizations:document.getElementById('registration_authorizations').checked?1:0,
     registration_show_id_doc:document.getElementById('registration_show_id_doc').checked?1:0,
     has_workshops_services:document.getElementById('has_workshops_services').checked?1:0,
+    has_galas:document.getElementById('has_galas').checked?1:0,
+    has_packs:document.getElementById('has_packs').checked?1:0,
+    has_extras:document.getElementById('has_extras').checked?1:0,
+    has_discounts:document.getElementById('has_discounts').checked?1:0,
     reg_price_per_pax:document.getElementById('reg_price_per_pax').checked?1:0,
     reg_individual:document.getElementById('reg_individual').checked?1:0,
     reg_quota:document.getElementById('reg_quota').checked?1:0,

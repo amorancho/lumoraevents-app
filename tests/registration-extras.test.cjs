@@ -18,7 +18,7 @@ function harness({ role = 'school', flag = true, overrides = {} } = {}) {
   const dom = new JSDOM(read('registration.html'), { url: 'http://localhost/registration.html?eventId=demo', runScripts: 'outside-only' });
   const w = dom.window;
   const h = { w, dom, role, calls: [], messages: [], overrides, summary: clone(summary), discount: null, usage: 0, accounts: [{ id: 4, name: 'Academy', user_type: 'SCH' }, { id: 5, name: 'Alex', user_type: 'PAR' }] };
-  h.event = { id: 42, code: 'demo', name: 'Test', hasWorkshopsServices: flag, status: 'ongoing', registrationFeeCost: 1000, registrationStart: '2026-10-01T15:00:00', registrationEnd: '2026-12-31T09:00:00' };
+  h.event = { id: 42, code: 'demo', name: 'Test', hasWorkshopsServices: flag, hasGalas: true, hasPacks: true, hasExtras: true, hasDiscounts: true, status: 'ongoing', registrationFeeCost: 1000, registrationStart: '2026-10-01T15:00:00', registrationEnd: '2026-12-31T09:00:00' };
   h.prices = {};
   h.validatedSummary = { event_id: 42, workshops: [], packs: [], services: [] };
   const workshop = { id: 11, ws_type: 'WS', name: 'Workshop <unsafe>', teacher: 'Teacher', description: 'Description', start_at: '2026-10-15T10:00:00', end_at: '2026-10-15T11:00:00', capacity: 1, price: '20.50', validated_count: 1, pending_count: 3, available_count: 0, is_active: true };
@@ -175,6 +175,161 @@ function harness({ role = 'school', flag = true, overrides = {} } = {}) {
 }
 
 const financeCalls = h => h.calls.filter(call => call.path === '/admin/finance-summary' || call.path === '/account/summary');
+
+for (const hasGalas of [false, true]) for (const hasPacks of [false, true]) {
+  test(`school catalog respects hasGalas=${hasGalas} and hasPacks=${hasPacks}`, async () => {
+    const h = harness();
+    h.event.hasGalas = hasGalas;
+    h.event.hasPacks = hasPacks;
+    h.data.workshops.push({ ...h.data.workshops[0], id: 99, ws_type: 'GA', name: 'Gala' });
+    try {
+      await h.init('extras-workshops');
+      const mount = h.w.document.getElementById('extras-workshops');
+      const kinds = [...(hasPacks ? ['packs'] : []), 'workshops', ...(hasGalas ? ['galas'] : [])];
+      assert.deepEqual([...mount.querySelectorAll('[role="tab"]')].map(tab => tab.dataset.extrasCatalogTab), kinds);
+      assert.deepEqual([...mount.querySelectorAll('[role="tabpanel"]')].map(panel => panel.id), kinds.map(kind => `extras-workshops-${kind}-catalog`));
+      assert.equal(mount.querySelector('[aria-selected="true"]').dataset.extrasCatalogTab, hasPacks ? 'packs' : 'workshops');
+      assert.equal(h.calls.some(call => call.path === '/catalog/packs'), hasPacks);
+      await h.click('#extras-workshops [data-extras-action="catalog-refresh"]');
+      assert.equal(mount.querySelectorAll('[role="tab"]').length, kinds.length);
+    } finally { h.close(); }
+  });
+}
+
+for (const role of ['school', 'organizer', 'admin']) {
+  for (const [key, flag] of [['extras-packs', 'hasPacks'], ['extras-services', 'hasExtras'], ['extras-discounts', 'hasDiscounts']]) {
+    test(`${role}: disabled ${key} is absent from menus and inaccessible by hash`, async () => {
+      const h = harness({ role });
+      delete h.event[flag];
+      try {
+        await h.init(key);
+        assert.equal(h.w.location.hash, '#dashboard');
+        assert.equal(h.w.document.querySelector(`[data-registration-nav-key="${key}"]`), null);
+        assert.equal(h.w.showRegistrationPanel(key), false);
+        assert.equal(h.w.document.getElementById(key).classList.contains('d-none'), true);
+        assert.equal(h.calls.some(call => /\/(packs|services|discount-codes)$/.test(call.path)), false);
+        h.event[flag] = true;
+        await h.init(key);
+        assert.equal(h.w.location.hash, role === 'school' && key !== 'extras-services' ? '#dashboard' : `#${key}`);
+      } finally { h.close(); }
+    });
+  }
+}
+
+test('school can apply and remove a discount from Payments without loading legacy finance summaries', async () => {
+  const h = harness();
+  try {
+    await h.init();
+    assert.equal(h.calls.some(call => call.path === '/account/discount'), false);
+    await h.navigate('payments');
+    const mount = h.w.document.getElementById('registrationPaymentsDiscount');
+    assert.equal(mount.classList.contains('d-none'), false);
+    assert.ok(mount.querySelector('[data-extras-discount-form]'));
+    assert.equal(h.calls.filter(call => call.path === '/account/discount').length, 1);
+    await h.submit({ code: 'WELCOME' }, '#registrationPaymentsDiscount form');
+    assert.equal(h.lastMutation().path, '/account/discount');
+    assert.equal(h.lastMutation().method, 'POST');
+    assert.deepEqual(h.lastMutation().body, { code: 'WELCOME' });
+    assert.match(mount.textContent, /WELCOME/);
+    const calls = h.calls.length;
+    h.w.document.documentElement.lang = 'en'; await tick();
+    assert.equal(h.calls.length, calls, 'language changes reuse the loaded discount');
+    assert.match(mount.textContent, /WELCOME/);
+    await h.click('#registrationPaymentsDiscount [data-extras-action="discount-remove"]');
+    await h.submit();
+    assert.equal(h.lastMutation().path, '/account/discount');
+    assert.equal(h.lastMutation().method, 'DELETE');
+    assert.ok(mount.querySelector('[data-extras-discount-form]'));
+    assert.deepEqual(financeCalls(h), []);
+    await h.navigate('dashboard'); await h.navigate('payments');
+    assert.equal(h.calls.filter(call => call.path === '/account/discount' && call.method === 'GET').length, 4);
+  } finally { h.close(); }
+});
+
+for (const role of ['school', 'organizer', 'admin']) {
+  test(`${role}: Payments discount application respects flags and role`, async () => {
+    const h = harness({ role });
+    try {
+      for (const hasDiscounts of [undefined, false, true]) {
+        h.event.hasDiscounts = hasDiscounts;
+        h.calls.length = 0;
+        await h.init('payments');
+        const show = role === 'school' && hasDiscounts === true;
+        const mount = h.w.document.getElementById('registrationPaymentsDiscount');
+        assert.equal(mount.classList.contains('d-none'), !show);
+        assert.equal(Boolean(mount.querySelector('form')), show);
+        assert.equal(h.calls.some(call => call.path === '/account/discount'), show);
+      }
+      h.event.hasWorkshopsServices = false;
+      h.calls.length = 0;
+      await h.init('payments');
+      assert.equal(h.w.document.getElementById('registrationPaymentsDiscount').classList.contains('d-none'), true);
+      assert.equal(h.calls.some(call => call.path === '/account/discount'), false);
+    } finally { h.close(); }
+  });
+}
+
+test('disabling discounts prevents submissions and hides the application in the account detail', async () => {
+  const school = harness();
+  try {
+    await school.init('payments');
+    school.event.hasDiscounts = false;
+    await school.submit({ code: 'WELCOME' }, '#registrationPaymentsDiscount form');
+    assert.equal(school.lastMutation(), undefined);
+  } finally { school.close(); }
+  const h = harness({ role: 'organizer' });
+  h.event.hasDiscounts = false;
+  try {
+    await h.init('schools');
+    h.w.bootstrap.Modal.getOrCreateInstance(h.w.document.getElementById('schoolDetailsModal')).show();
+    h.w.dispatchEvent(new h.w.CustomEvent('registration:account-opened', { detail: { account: h.accounts[0] } })); await tick();
+    await h.click('[data-extras-account-tab="summary"]');
+    assert.equal(h.w.document.querySelector('#registrationAccountExtras [data-extras-discount]'), null);
+    assert.equal(h.calls.some(call => call.path.endsWith('/discount')), false);
+    assert.ok(h.calls.some(call => call.path.endsWith('/summary')));
+  } finally { h.close(); }
+});
+
+test('Payments discount reads ignore stale responses and failures require explicit retry', async () => {
+  let release;
+  const h = harness({ overrides: { 'GET /account/discount': () => new Promise(resolve => { release = resolve; }) } });
+  try {
+    await h.init('payments');
+    await h.navigate('dashboard');
+    delete h.overrides['GET /account/discount'];
+    h.discount = { code: 'CURRENT', applied_amount: 15 };
+    await h.navigate('payments');
+    release({ data: { code: 'OLD', applied_amount: 15 } }); await tick();
+    const mount = h.w.document.getElementById('registrationPaymentsDiscount');
+    assert.match(mount.textContent, /CURRENT/);
+    assert.doesNotMatch(mount.textContent, /OLD/);
+    h.overrides['GET /account/discount'] = () => ({ status: 429, data: { error: 'Rate limited' } });
+    await h.navigate('dashboard'); await h.navigate('payments');
+    assert.match(mount.textContent, /Rate limited/);
+    const calls = h.calls.length; await tick();
+    assert.equal(h.calls.length, calls);
+    delete h.overrides['GET /account/discount'];
+    await h.click('#registrationPaymentsDiscount [data-extras-action="discount-retry"]');
+    assert.match(mount.textContent, /CURRENT/);
+  } finally { if (release) release({ data: null }); h.close(); }
+});
+
+for (const role of ['organizer', 'admin']) {
+  test(`${role}: disabling galas removes the radio option and preserves workshop creation`, async () => {
+    const h = harness({ role });
+    h.event.hasGalas = false;
+    try {
+      await h.init('extras-workshops');
+      await h.click('#extras-workshops [data-extras-action="create"]');
+      const form = h.w.document.querySelector('#registrationExtrasModal form');
+      assert.equal(form.querySelector('[name="ws_type"][value="GA"]'), null);
+      assert.equal(form.querySelector('[name="ws_type"][value="WS"]').checked, true);
+      assert.equal(form.elements.namedItem('teacher').required, true);
+      await h.submit({ name: 'Workshop', teacher: 'Teacher', capacity: '10', day: '2026-11-30', start_hour: '10', start_minute: '00', end_hour: '11', end_minute: '00' });
+      assert.equal(h.lastMutation()?.body.ws_type, 'WS');
+    } finally { h.close(); }
+  });
+}
 
 test('school workshop catalog opens Workshops when no packs are defined and preserves manual tab changes', async () => {
   const h = harness();
@@ -1333,6 +1488,33 @@ function attendanceHarness(options = {}) {
     services: [{ id: 31, name: 'Comida', is_active: 1, validated_count: 2, total_quantity: 5, bookings: [service, { ...service, booking_id: 56, quantity: 2 }] }]
   };
   return h;
+}
+
+for (const role of ['organizer', 'admin']) {
+  test(`validated extras summary: ${role} hides disabled kinds and resets a disabled selection`, async () => {
+    const h = attendanceHarness({ role });
+    try {
+      await h.init('extras-summary');
+      const pane = h.w.document.getElementById('extras-summary');
+      for (const [kind, flag] of [['galas', 'hasGalas'], ['packs', 'hasPacks'], ['services', 'hasExtras']]) {
+        await h.click(`[data-summary-kind="${kind}"]`);
+        assert.equal(pane.querySelector(`[data-summary-kind="${kind}"]`).getAttribute('aria-pressed'), 'true');
+        h.event[flag] = false;
+        await h.navigate('dashboard'); await h.navigate('extras-summary');
+        assert.equal(pane.querySelector(`[data-summary-kind="${kind}"]`), null);
+        assert.equal(pane.querySelector(`[data-summary-count="${kind}"]`), null);
+        assert.equal(pane.querySelector('[data-summary-kind="workshops"]').getAttribute('aria-pressed'), 'true');
+        assert.ok([...pane.querySelectorAll('[data-summary-product]')].every(product => product.dataset.summaryProduct.startsWith('workshops-')));
+        h.event[flag] = true;
+        await h.navigate('dashboard'); await h.navigate('extras-summary');
+        assert.ok(pane.querySelector(`[data-summary-kind="${kind}"]`));
+      }
+      for (const flag of ['hasGalas', 'hasPacks', 'hasExtras']) delete h.event[flag];
+      await h.navigate('dashboard'); await h.navigate('extras-summary');
+      assert.deepEqual([...pane.querySelectorAll('[data-summary-kind]')].map(tab => tab.dataset.summaryKind), ['workshops']);
+      assert.equal(pane.querySelector('[data-summary-kind="workshops"]').getAttribute('aria-pressed'), 'true');
+    } finally { h.close(); }
+  });
 }
 
 test('validated extras summary loads once with the current event policy for organizer and admin', async () => {

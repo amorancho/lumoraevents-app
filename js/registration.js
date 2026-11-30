@@ -197,15 +197,15 @@ const REGISTRATION_NAV_ITEMS = [
   },
   {
     key: 'extras-packs', paneId: 'extras-packs', roles: ['organizer'],
-    icon: 'bi-collection', labelKey: 'extras_packs', fallbackLabel: 'Packs', extras: true
+    icon: 'bi-collection', labelKey: 'extras_packs', fallbackLabel: 'Packs', extras: true, eventFeature: 'hasPacks'
   },
   {
     key: 'extras-services', paneId: 'extras-services', roles: ['school', 'organizer'],
-    icon: 'bi-bag', labelKey: 'extras_galas_extras', fallbackLabel: 'Extras', extras: true
+    icon: 'bi-bag', labelKey: 'extras_galas_extras', fallbackLabel: 'Extras', extras: true, eventFeature: 'hasExtras'
   },
   {
     key: 'extras-discounts', paneId: 'extras-discounts', roles: ['organizer'],
-    icon: 'bi-ticket-perforated', labelKey: 'extras_discounts', fallbackLabel: 'Discounts', extras: true
+    icon: 'bi-ticket-perforated', labelKey: 'extras_discounts', fallbackLabel: 'Discounts', extras: true, eventFeature: 'hasDiscounts'
   },
   {
     key: 'extras-bookings', paneId: 'extras-bookings', roles: ['organizer'],
@@ -899,11 +899,16 @@ function setupRegistrationNavigation(role) {
   }
 }
 
-function getVisibleRegistrationNavItems(role = registrationNavigationState.role) {
-  return REGISTRATION_NAV_ITEMS.filter(item => item.roles.includes(role)
+function isRegistrationNavItemEnabled(item, role) {
+  return item.roles.includes(role)
     && (item.key !== 'participants' || getEvent()?.registrationIndividual !== true)
     && (!item.extras || getEvent()?.hasWorkshopsServices === true)
-    && (!item.quotas || getEvent()?.registrationQuota === true))
+    && (!item.eventFeature || getEvent()?.[item.eventFeature] === true)
+    && (!item.quotas || getEvent()?.registrationQuota === true);
+}
+
+function getVisibleRegistrationNavItems(role = registrationNavigationState.role) {
+  return REGISTRATION_NAV_ITEMS.filter(item => isRegistrationNavItemEnabled(item, role))
     .map(item => role === 'school' && item.key === 'extras-workshops'
       ? { ...item, labelKey: 'extras_workshops_packs', fallbackLabel: 'Workshops / Galas / Packs' }
       : item.key === 'payments' && getEvent()?.registrationIndividual === true
@@ -1275,15 +1280,14 @@ function showRegistrationPanel(panelKey) {
     return false;
   }
 
-  REGISTRATION_NAV_ITEMS.forEach(({ key, paneId, roles, extras, quotas }) => {
+  REGISTRATION_NAV_ITEMS.forEach(item => {
+    const { key, paneId } = item;
     const pane = document.getElementById(paneId);
     if (!pane) {
       return;
     }
 
-    const allowedForRole = roles.includes(registrationNavigationState.role)
-      && (!extras || getEvent()?.hasWorkshopsServices === true)
-      && (!quotas || getEvent()?.registrationQuota === true);
+    const allowedForRole = isRegistrationNavItemEnabled(item, registrationNavigationState.role);
     const isActive = allowedForRole && key === activeItem.key;
     pane.classList.toggle('d-none', !allowedForRole);
     pane.classList.toggle('show', isActive);
@@ -1317,14 +1321,14 @@ function showRegistrationPanel(panelKey) {
 }
 
 function applyRegistrationRoleVisibility(role) {
-  REGISTRATION_NAV_ITEMS.forEach(({ paneId, roles, extras, quotas }) => {
+  REGISTRATION_NAV_ITEMS.forEach(item => {
+    const { paneId } = item;
     const pane = document.getElementById(paneId);
     if (!pane) {
       return;
     }
 
-    const shouldShow = roles.includes(role) && (!extras || getEvent()?.hasWorkshopsServices === true)
-      && (!quotas || getEvent()?.registrationQuota === true);
+    const shouldShow = isRegistrationNavItemEnabled(item, role);
     pane.classList.toggle('d-none', !shouldShow);
     pane.classList.remove('show', 'active');
   });

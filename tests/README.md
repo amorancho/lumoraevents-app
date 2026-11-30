@@ -34,7 +34,7 @@ en pestañas ocultas.
 | Estilos | `/api/registrations/styles` |
 | Cupos | Cupos, categorías y estilos de su propio contexto |
 | Sincronización | Categorías, estilos, escuelas e inscripciones de su propio contexto |
-| Pagos | `/api/registrations/payments?event_id=…`; organización también carga escuelas para filtros y altas |
+| Pagos | `/api/registrations/payments?event_id=…`; organización también carga escuelas para filtros y altas; school consulta `/api/extras/account/discount` si están habilitados los descuentos |
 | Extras | Catálogo o listado correspondiente; reservas, participantes o productos necesarios para esa vista |
 
 Los formularios piden sus dependencias adicionales al abrirse: participantes para
@@ -46,6 +46,8 @@ Pagos conserva sus tablas, facturas, filtros, archivos y operaciones originales.
 Se ha retirado su bloque económico y su cálculo en frontend. Dashboard utiliza
 la economía de `/api/registrations/dashboard`. Ninguna de las dos pantallas consulta
 `/api/extras/admin/finance-summary` ni `/api/extras/account/summary`.
+Las escuelas pueden aplicar y retirar códigos desde Pagos cuando `hasDiscounts`
+está activo, mediante `/api/extras/account/discount` (GET/POST/DELETE).
 El resumen y los descuentos del detalle de una escuela siguen usando sus rutas
 `/api/extras/admin/accounts/:accountId/summary` y `/discount`, al abrir su subpestaña.
 
@@ -97,7 +99,8 @@ School no recibe ni solicita las series temporales.
 - `registration-extras`: catálogos, CRUD, tarifas por fechas, FIXED/FLEX, reservas,
   participantes propios, filtros, estados, descuentos y resúmenes por cuenta;
   resumen de extras validados y tarifas masivas. Los antiguos tests del bloque
-  económico de Pagos se han retirado con ese bloque.
+  económico de Pagos se han retirado con ese bloque; se cubre por separado la
+  aplicación y retirada de descuentos en Pagos, condicionada a `hasDiscounts`.
 - `registration-fees`: reglas compartidas de FEE que siguen utilizando las
   inscripciones, exenciones por categoría y participantes/escuelas únicos.
 - `registration-category-confirmation`: comprobaciones y confirmación de cambios

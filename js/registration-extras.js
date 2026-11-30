@@ -12,6 +12,7 @@ window.RegistrationExtras = (() => {
   const text = (key) => t(`extras_${key}`);
   const html = (value) => escapeRegistrationTooltipHtml(String(value ?? ''));
   const enabled = () => getEvent()?.hasWorkshopsServices === true && ['school', 'organizer'].includes(state.role);
+  const discountsEnabled = () => enabled() && getEvent()?.hasDiscounts === true;
   const admin = () => state.role === 'organizer';
   const sameEvent = (generation) => generation === state.generation && enabled() && String(getEvent()?.id) === state.eventKey;
   const money = (value) => new Intl.NumberFormat(getRegistrationLanguage(), { style: 'currency', currency: 'EUR' }).format(Number(value) || 0);
@@ -99,34 +100,48 @@ window.RegistrationExtras = (() => {
     return `<dl class="extras-finance-grid mb-0">${['registrations_amount', 'validated_extras_amount', 'gross_amount', 'effective_discount_amount', 'total_amount'].map(key =>
       fieldLabel(text(key), html(money(Number(summary[key]) / (cents ? 100 : 1))))).join('')}</dl>`;
   }
+  function renderDiscount(mount, discount) {
+    mount._extrasDiscount = discount;
+    const accountId = mount.dataset.accountId || null;
+    const application = discount ? `<p>${html(discount.code || discount.discount_code?.code || text('active_discount'))} · ${html(money(discount.applied_amount))}</p>${button('discount-remove', text('remove_discount'), '', 'outline-danger')}` :
+      `<form data-extras-discount-form class="extras-discount-form"><div><label class="form-label" for="extras-code-${accountId ?? 'self'}">${html(text('promo_code'))}</label><input class="form-control lm-input" id="extras-code-${accountId ?? 'self'}" name="code" required autocomplete="off"></div><button class="btn btn-primary" type="submit">${html(text('apply'))}</button></form>`;
+    mount.innerHTML = `<h3 class="h6">${html(text('discount'))}</h3><div data-extras-feedback></div>${application}`;
+  }
   async function loadDiscount(mount, accountId = null) {
-    if (!mount || !enabled()) return;
+    if (!mount) return;
+    mount.classList.toggle('d-none', !discountsEnabled());
+    if (!discountsEnabled()) { mount.replaceChildren(); delete mount._extrasDiscount; return; }
     const generation = state.generation;
     const version = String(Number(mount.dataset.version || 0) + 1);
     mount.dataset.version = version;
     mount.dataset.accountId = accountId == null ? '' : String(accountId);
+    delete mount._extrasDiscount;
     mount.innerHTML = loading();
     try {
       const discount = await request(discountPath(accountId));
-      if (!sameEvent(generation) || mount.dataset.version !== version) return;
-      const application = discount ? `<p>${html(discount.code || discount.discount_code?.code || text('active_discount'))} · ${html(money(discount.applied_amount))}</p>${button('discount-remove', text('remove_discount'), '', 'outline-danger')}` :
-        `<form data-extras-discount-form class="extras-discount-form"><div><label class="form-label" for="extras-code-${accountId ?? 'self'}">${html(text('promo_code'))}</label><input class="form-control lm-input" id="extras-code-${accountId ?? 'self'}" name="code" required autocomplete="off"></div><button class="btn btn-primary" type="submit">${html(text('apply'))}</button></form>`;
-      mount.innerHTML = `<h3 class="h6">${html(text('discount'))}</h3><div data-extras-feedback></div>${application}`;
+      if (!sameEvent(generation) || !discountsEnabled() || mount.dataset.version !== version) return;
+      renderDiscount(mount, discount);
     } catch (error) {
       if (error?.name === 'AbortError') return;
-      if (sameEvent(generation) && mount.dataset.version === version) mount.innerHTML = notice(error.message) + button('discount-retry', text('retry'));
+      if (sameEvent(generation) && discountsEnabled() && mount.dataset.version === version) mount.innerHTML = notice(error.message) + button('discount-retry', text('retry'));
     }
   }
 
-  const summaryKinds = ['workshops', 'galas', 'packs', 'services'];
+  const getSummaryKinds = () => [
+    'workshops',
+    ...(getEvent()?.hasGalas === true ? ['galas'] : []),
+    ...(getEvent()?.hasPacks === true ? ['packs'] : []),
+    ...(getEvent()?.hasExtras === true ? ['services'] : [])
+  ];
   const summaryLabel = kind => text(['workshops', 'galas'].includes(kind) ? `summary_${kind}` : kind === 'services' ? 'galas_extras' : kind);
   function buildValidatedSummaryShell(ctx) {
-    ctx.summaryKind ||= 'workshops';
+    const kinds = getSummaryKinds();
+    if (!kinds.includes(ctx.summaryKind)) ctx.summaryKind = 'workshops';
     ctx.summarySearch ||= '';
     ctx.summaryOpen ||= new Set();
     ctx.mount.innerHTML = `<div class="extras-heading"><div><h2 class="h4 mb-1">${html(text('summary_title'))}</h2><p class="small text-body-secondary mb-0">${html(text('summary_hint'))}</p></div><div class="extras-actions">${button('refresh', text('refresh'), '', 'outline-secondary')}</div></div>
       <div data-extras-feedback aria-live="polite"></div>
-      <div class="extras-summary-kinds" role="group" aria-label="${html(text('type'))}">${summaryKinds.map(kind => `<button type="button" class="lm-card" data-summary-kind="${kind}" aria-pressed="${kind === ctx.summaryKind}"><i class="bi bi-${{ workshops: 'calendar-event', galas: 'stars', packs: 'collection', services: 'bag' }[kind]}" aria-hidden="true"></i><span>${html(summaryLabel(kind))}</span><strong data-summary-count="${kind}">—</strong></button>`).join('')}</div>
+      <div class="extras-summary-kinds" role="group" aria-label="${html(text('type'))}">${kinds.map(kind => `<button type="button" class="lm-card" data-summary-kind="${kind}" aria-pressed="${kind === ctx.summaryKind}"><i class="bi bi-${{ workshops: 'calendar-event', galas: 'stars', packs: 'collection', services: 'bag' }[kind]}" aria-hidden="true"></i><span>${html(summaryLabel(kind))}</span><strong data-summary-count="${kind}">—</strong></button>`).join('')}</div>
       <div class="extras-summary-tools lm-card lm-card-body"><div><label for="extras-summary-search" class="form-label">${html(text('summary_search'))}</label><input type="search" id="extras-summary-search" class="form-control lm-input" data-summary-search value="${html(ctx.summarySearch)}" autocomplete="off"></div><label class="extras-summary-check"><input type="checkbox" class="form-check-input" data-summary-booked${ctx.summaryOnlyBooked ? ' checked' : ''}>${html(text('summary_only_booked'))}</label><div class="extras-actions"><button type="button" class="btn btn-outline-secondary btn-sm" data-summary-expand="true">${html(text('summary_expand'))}</button><button type="button" class="btn btn-outline-secondary btn-sm" data-summary-expand="false">${html(text('summary_collapse'))}</button></div></div>
       <p class="small text-body-secondary mt-3" data-summary-results role="status"></p><div data-extras-list aria-live="polite"></div>`;
   }
@@ -497,13 +512,13 @@ window.RegistrationExtras = (() => {
     mount.dataset.request = serial;
     const generation = state.generation;
     const splitCatalog = resource === 'workshops';
-    const catalogKinds = ['packs', 'workshops', 'galas'];
-    const selectedTab = catalogKinds.includes(mount.dataset.catalogTab) ? mount.dataset.catalogTab : 'packs';
+    const catalogKinds = [...(getEvent()?.hasPacks === true ? ['packs'] : []), 'workshops', ...(getEvent()?.hasGalas === true ? ['galas'] : [])];
+    const selectedTab = catalogKinds.includes(mount.dataset.catalogTab) ? mount.dataset.catalogTab : catalogKinds[0];
     const tabs = splitCatalog ? `<div class="extras-catalog-tabs" role="tablist" aria-label="${html(text('workshops_packs'))}">${catalogKinds.map(kind => `<button type="button" role="tab" id="${mount.id}-${kind}-tab" aria-controls="${mount.id}-${kind}-catalog" aria-selected="${kind === selectedTab}" tabindex="${kind === selectedTab ? '0' : '-1'}" data-extras-catalog-tab="${kind}">${html(summaryLabel(kind))}</button>`).join('')}</div>` : `<h2 class="h4">${html(text(resourceLabels[resource]))}</h2>`;
     mount.innerHTML = `<div class="extras-heading">${tabs}${button('catalog-refresh', text('refresh'), resource, 'outline-secondary')}</div><div data-extras-catalog-list>${loading()}</div>`;
     const list = mount.querySelector('[data-extras-catalog-list]');
     try {
-      const resources = resource === 'workshops' ? ['workshops', 'packs'] : ['services'];
+      const resources = resource === 'workshops' ? ['workshops', ...(getEvent()?.hasPacks === true ? ['packs'] : [])] : ['services'];
       let reservationsError = false;
       const [results, reservations] = !reload ? mount._extrasCatalog : await Promise.all([
         Promise.all(resources.map(item => request(`/catalog/${item}`))),
@@ -512,14 +527,14 @@ window.RegistrationExtras = (() => {
       if (!sameEvent(generation) || mount.dataset.request !== serial || !current()) return;
       if (!reload) reservationsError = mount._extrasCatalog[2] === true;
       mount._extrasCatalog = [results, reservations, reservationsError];
-      if (splitCatalog && !results[1].length && !catalogKinds.includes(mount.dataset.catalogTab)) {
+      if (splitCatalog && !results[1]?.length && !catalogKinds.includes(mount.dataset.catalogTab)) {
         selectCatalogTab(mount.querySelector('[data-extras-catalog-tab="workshops"]'));
       }
       const groups = splitCatalog ? [
-        { kind: 'packs', resource: 'packs', items: results[1].map(item => ({ ...item, workshops: packWorkshops(item, results[0]) })) },
+        { kind: 'packs', resource: 'packs', items: (results[1] || []).map(item => ({ ...item, workshops: packWorkshops(item, results[0]) })) },
         { kind: 'workshops', resource: 'workshops', items: results[0].filter(item => item.ws_type === 'WS') },
         { kind: 'galas', resource: 'workshops', items: results[0].filter(item => item.ws_type === 'GA') }
-      ] : [{ kind: 'services', resource: 'services', items: results[0] }];
+      ].filter(group => catalogKinds.includes(group.kind)) : [{ kind: 'services', resource: 'services', items: results[0] }];
       list.innerHTML = (reservationsError ? notice(text('bookings_unavailable'), 'warning') : '') + groups.map(({ kind, resource, items }) => `<section class="mb-4"${splitCatalog ? ` id="${mount.id}-${kind}-catalog" role="tabpanel" aria-labelledby="${mount.id}-${kind}-tab" tabindex="0"${kind !== mount.querySelector('[aria-selected="true"]').dataset.extrasCatalogTab ? ' hidden' : ''}` : ''}><div class="extras-catalog-grid${splitCatalog ? ` extras-catalog-grid--${resource}` : ''}">${items.map(item => catalogCard(resource, item, reservations)).join('') || `<p>${html(text('empty'))}</p>`}</div></section>`).join('');
     } catch (error) {
       if (error?.name === 'AbortError') return;
@@ -972,7 +987,7 @@ window.RegistrationExtras = (() => {
     const descriptionField = `<div class="extras-form-field"><label class="form-label" for="extras-field-description">${html(text('description'))}</label><textarea class="form-control lm-input" id="extras-field-description" name="description" rows="3">${html(original.description || '')}</textarea></div>`;
     let fields = common ? nameField + descriptionField : '';
     if (resource === 'workshops') {
-      fields = `<fieldset class="extras-workshop-type"><legend class="form-label">${html(text('type'))}</legend><div class="extras-workshop-type-options">${[['WS', 'Workshop', 'bi-person-workspace'], ['GA', 'Gala', 'bi-stars']].map(([value, label, icon]) => `<label class="extras-workshop-type-option"><input type="radio" name="ws_type" value="${value}"${(original.ws_type || 'WS') === value ? ' checked' : ''} required><span><i class="bi ${icon}" aria-hidden="true"></i>${label}</span></label>`).join('')}</div></fieldset>` + fields;
+      fields = `<fieldset class="extras-workshop-type"><legend class="form-label">${html(text('type'))}</legend><div class="extras-workshop-type-options">${[['WS', 'Workshop', 'bi-person-workspace'], ['GA', 'Gala', 'bi-stars']].filter(([value]) => value !== 'GA' || getEvent()?.hasGalas === true).map(([value, label, icon]) => `<label class="extras-workshop-type-option"><input type="radio" name="ws_type" value="${value}"${(original.ws_type || 'WS') === value ? ' checked' : ''} required><span><i class="bi ${icon}" aria-hidden="true"></i>${label}</span></label>`).join('')}</div></fieldset>` + fields;
       fields += input('teacher', original.teacher, { required: true }) + input('capacity', original.capacity, { type: 'number', min: 1, step: 1, required: true })
         + `<div class="extras-workshop-schedule">${input('day', workshopDateTime(original.start_at).slice(0, 10), { type: 'date', required: true })}${workshopTimePicker('start', original.start_at)}${workshopTimePicker('end', original.end_at)}</div>`;
     }
@@ -991,7 +1006,7 @@ window.RegistrationExtras = (() => {
     const form = await openDialog(`${row ? t('edit') : text('add')} · ${titleFor(ctx)}`, `${locked ? notice(text('discount_locked'), 'info') : ''}<div class="extras-form-grid${compactProduct ? ' extras-product-editor-fields' : ''}">${fields}</div>${composition}`, async (form) => {
       const values = Object.fromEntries(new FormData(form));
       if (resource === 'workshops') {
-        if (!['WS', 'GA'].includes(values.ws_type)) throw new Error(text('required_fields'));
+        if (!['WS', 'GA'].includes(values.ws_type) || (values.ws_type === 'GA' && getEvent()?.hasGalas !== true)) throw new Error(text('required_fields'));
         if (values.ws_type === 'GA') values.teacher = '-';
         if (!/^\d{4}-\d{2}-\d{2}$/.test(values.day) || !['start', 'end'].every(part => /^(?:[01]\d|2[0-3])$/.test(values[`${part}_hour`]) && /^[0-5]\d$/.test(values[`${part}_minute`]))) throw new Error(text('required_fields'));
         values.start_at = `${values.day}T${values.start_hour}:${values.start_minute}`;
@@ -1235,7 +1250,7 @@ window.RegistrationExtras = (() => {
       await loadContext(ctx);
     } else {
       if (reloadSummary) state.accountSummary = null;
-      area.innerHTML = `<div data-extras-account-summary>${loading()}</div><div class="mt-3" data-extras-discount></div>`;
+      area.innerHTML = `<div data-extras-account-summary>${loading()}</div>${discountsEnabled() ? '<div class="mt-3" data-extras-discount></div>' : ''}`;
       loadDiscount(area.querySelector('[data-extras-discount]'), accountId);
       try {
         const summary = reloadSummary || !state.accountSummary
@@ -1282,7 +1297,7 @@ window.RegistrationExtras = (() => {
     try {
       if (ctx?.resource === 'validated-summary') {
         if (!admin()) return;
-        if (target.dataset.summaryKind && summaryKinds.includes(target.dataset.summaryKind)) {
+        if (target.dataset.summaryKind && getSummaryKinds().includes(target.dataset.summaryKind)) {
           ctx.summaryKind = target.dataset.summaryKind;
           renderValidatedSummary(ctx); return;
         }
@@ -1296,20 +1311,23 @@ window.RegistrationExtras = (() => {
         }
         if (target.dataset.summaryBooking) {
           const bookingId = id(target.dataset.summaryBooking);
-          if (!ctx.summaryData || !summaryKinds.some(kind => ctx.summaryData[kind].some(item => item.bookings.some(booking => Number(booking.booking_id) === bookingId)))) return;
+          if (!ctx.summaryData || !getSummaryKinds().some(kind => ctx.summaryData[kind].some(item => item.bookings.some(booking => Number(booking.booking_id) === bookingId)))) return;
           await openDetails({ resource: 'bookings', accountId: null, participants: [] }, { id: bookingId });
           return;
         }
       }
       if (action === 'account-retry') return await renderAccount();
       if (action === 'discount-retry') {
+        if (!discountsEnabled()) return;
         const mount = target.closest('[data-extras-discount]');
         return await loadDiscount(mount, mount.dataset.accountId || null);
       }
       if (action === 'discount-remove') {
+        if (!discountsEnabled()) return;
         const mount = target.closest('[data-extras-discount]');
         const accountId = mount.dataset.accountId || null;
         await openDialog(text('remove_discount'), `<p>${html(text('remove_discount_confirm'))}</p>`, async () => {
+          if (!discountsEnabled()) return;
           await request(discountPath(accountId), { method: 'DELETE' });
           await loadDiscount(mount, accountId);
 
@@ -1360,7 +1378,7 @@ window.RegistrationExtras = (() => {
       ctx.filters = data;
       return loadContext(ctx);
     }
-    if (form.dataset.saving === 'true') return;
+    if (!discountsEnabled() || form.dataset.saving === 'true') return;
     const mount = form.closest('[data-extras-discount]');
     const accountId = mount.dataset.accountId || null;
     const submit = form.querySelector('[type="submit"]');
@@ -1375,6 +1393,13 @@ window.RegistrationExtras = (() => {
   }
 
   function loadPanel(key) {
+    if (key === 'payments') {
+      const mount = document.getElementById('registrationPaymentsDiscount');
+      if (state.role === 'school') return loadDiscount(mount);
+      mount?.classList.add('d-none');
+      mount?.replaceChildren();
+      return;
+    }
     if (!enabled()) return;
     const mount = document.getElementById(key);
     const resource = mount?.dataset.extrasResource;
@@ -1399,6 +1424,12 @@ window.RegistrationExtras = (() => {
         bootstrap.Modal.getOrCreateInstance(state.dialog).hide();
       }
       document.getElementById('registrationAccountExtras')?.replaceChildren();
+      const paymentDiscount = document.getElementById('registrationPaymentsDiscount');
+      if (paymentDiscount) {
+        paymentDiscount.replaceChildren();
+        paymentDiscount.classList.add('d-none');
+        delete paymentDiscount._extrasDiscount;
+      }
       document.querySelectorAll('[data-extras-resource]').forEach(mount => { mount.replaceChildren(); delete mount._extrasCatalog; });
     }
     document.getElementById('registrationAccountExtras')?.classList.toggle('d-none', !enabled() || !admin());
@@ -1460,7 +1491,9 @@ window.RegistrationExtras = (() => {
           const summary = document.querySelector('[data-extras-account-summary]');
           if (summary) summary.innerHTML = summaryMarkup(state.accountSummary);
         }
-
+        document.querySelectorAll('[data-extras-discount]').forEach(mount => {
+          if (discountsEnabled() && Object.hasOwn(mount, '_extrasDiscount')) renderDiscount(mount, mount._extrasDiscount);
+        });
         const active = document.querySelector('[data-extras-resource].active');
         if (active && !admin() && ['workshops', 'services'].includes(active.dataset.extrasResource)) loadCatalog(active, active.dataset.extrasResource, { reload: false });
       });

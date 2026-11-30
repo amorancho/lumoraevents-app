@@ -27,7 +27,7 @@ function harness(role) {
   const dom = new JSDOM(read('registration.html'), { url: 'http://localhost/registration.html', runScripts: 'outside-only' });
   const w = dom.window;
   const h = { dom, w, role, calls: [], schoolCalls: [], schools: [{ id: 4, name: 'Academy' }, { id: 5, name: 'Other' }],
-    warnings: [], event: { id: 42 }, schoolId: 4, counts: counts(), amounts: amounts(),
+    warnings: [], event: { id: 42, hasGalas: true, hasPacks: true, hasExtras: true, hasDiscounts: true }, schoolId: 4, counts: counts(), amounts: amounts(),
     summary: { validated_amount: 8000, unvalidated_amount: 15000, validated_extras_amount: 0,
       effective_discount_amount: 0, total_amount: 23000, pending_amount: 10655 },
     payments: { validated_amount: 12345, unvalidated_amount: 678, validated_count: 3, unvalidated_count: 2,
@@ -85,6 +85,75 @@ async function selectSchool(h, value) {
   select.value = value;
   select.dispatchEvent(new h.w.Event('change', { bubbles: true }));
   await tick();
+}
+
+for (const role of ['school', 'organizer', 'admin']) {
+  test(`${role}: registrations join workshops in the second row only when all other booking types are disabled`, async () => {
+    const h = harness(role);
+    try {
+      h.event.hasWorkshopsServices = true;
+      const root = h.w.document.getElementById(role === 'school' ? 'registrationSchoolDashboard' : 'registrationOrganizerDashboard');
+      const registrations = root.querySelector('.registration-dashboard-overview-card--registrations');
+      const overview = root.querySelector('.registration-dashboard-overview-grid');
+      const originalNextSibling = registrations.nextSibling;
+      const summaries = root.querySelector('.registration-dashboard-state-groups');
+      const workshops = root.querySelector('[data-dashboard-workshop-states]');
+      for (const flags of [0, 1, 2, 4, 3, 5, 6, 7, 0]) {
+        h.event.hasGalas = Boolean(flags & 1);
+        h.event.hasPacks = Boolean(flags & 2);
+        h.event.hasExtras = Boolean(flags & 4);
+        await h.init();
+        const compact = flags === 0;
+        assert.equal(root.classList.contains('registration-dashboard--workshops-only'), compact);
+        assert.equal(registrations.parentElement, compact ? summaries : overview);
+        if (compact) assert.deepEqual([...summaries.children], [registrations, workshops]);
+        else assert.equal(registrations.nextSibling, originalNextSibling, 'restore the original position');
+        assert.equal(workshops.querySelector('h2').dataset.i18n, compact ? 'registration_dashboard_kpi_workshops' : 'registration_dashboard_workshops_extras');
+        assert.equal(h.value('Registrations').textContent, String(h.counts.registrations));
+        assert.equal(h.value('WorkshopsTotal').textContent, String(h.counts.workshops_total));
+        assert.equal(h.w.document.querySelectorAll(`#${h.prefix}DashboardWorkshopsTotalApiValue`).length, 1);
+      }
+      h.event.hasWorkshopsServices = false;
+      await h.init();
+      assert.equal(root.classList.contains('registration-dashboard--workshops-only'), false);
+      assert.equal(registrations.parentElement, overview);
+      assert.equal(workshops.hidden, true);
+      assert.deepEqual(h.warnings, []);
+    } finally { h.close(); }
+  });
+}
+
+for (const role of ['school', 'organizer', 'admin']) {
+  test(`${role}: event flags independently hide booking counts and amounts`, async () => {
+    const h = harness(role);
+    try {
+      h.event.hasWorkshopsServices = true;
+      for (const [flag, feature] of [['hasGalas', 'galas'], ['hasPacks', 'packs'], ['hasExtras', 'extras'], ['hasDiscounts', 'discounts']]) {
+        h.event[flag] = false;
+        // Disabled sections need not be returned by the dashboard endpoint.
+        delete h.amounts[feature];
+        delete h.counts[`${feature}_total`];
+        delete h.counts[`${feature}_by_status`];
+        await h.init();
+        for (const card of h.w.document.querySelectorAll('[data-dashboard-feature]')) {
+          assert.equal(card.hidden, card.dataset.dashboardFeature === feature);
+        }
+        assert.equal(h.value('Registrations').textContent, '12');
+        assert.equal(h.value('TotalAmount').textContent, h.w.formatRegistrationCurrency(h.summary.total_amount));
+        assert.deepEqual(h.warnings, []);
+        h.event[flag] = true;
+        h.amounts = amounts();
+        h.counts = counts();
+      }
+      await h.init();
+      assert.ok([...h.w.document.querySelectorAll('[data-dashboard-feature]')].every(card => !card.hidden));
+      for (const flag of ['hasGalas', 'hasPacks', 'hasExtras', 'hasDiscounts']) delete h.event[flag];
+      await h.init();
+      assert.ok([...h.w.document.querySelectorAll('[data-dashboard-feature]')].every(card => card.hidden));
+      assert.equal(h.value('WorkshopsTotal').textContent, String(h.counts.workshops_total));
+      assert.deepEqual(h.warnings, []);
+    } finally { h.close(); }
+  });
 }
 
 for (const role of ['organizer', 'admin']) {

@@ -11,10 +11,15 @@
     const session = getRegistrationSessionKey();
     return { eventId: Number(getEvent()?.id), role, session,
       schoolId: role === 'school' ? Number(user?.id) : schoolFilter.session === session ? schoolFilter.schoolId : null,
-      workshopsEnabled: Number(getEvent()?.hasWorkshopsServices) === 1 };
+      workshopsEnabled: Number(getEvent()?.hasWorkshopsServices) === 1,
+      galasEnabled: Number(getEvent()?.hasGalas) === 1,
+      packsEnabled: Number(getEvent()?.hasPacks) === 1,
+      extrasEnabled: Number(getEvent()?.hasExtras) === 1,
+      discountsEnabled: Number(getEvent()?.hasDiscounts) === 1 };
   };
   const sameContext = (a, b) => a && b && a.eventId === b.eventId && a.role === b.role && a.schoolId === b.schoolId
-    && a.session === b.session && a.workshopsEnabled === b.workshopsEnabled;
+    && a.session === b.session && ['workshops', 'galas', 'packs', 'extras', 'discounts']
+      .every(feature => a[`${feature}Enabled`] === b[`${feature}Enabled`]);
   const allSchoolsLabel = () => t('registration_dashboard_all_schools', 'All schools');
   const renderSchoolFilter = () => {
     if (!filterElement || getContext().role !== 'organizer') return;
@@ -92,13 +97,15 @@
     if (isCurrent()) renderSchoolFilter();
   };
   const workshopFields = [['Workshops', 'workshops'], ['Galas', 'galas'], ['Packs', 'packs'], ['Extras', 'extras']];
+  const getWorkshopFields = context => context.workshopsEnabled
+    ? workshopFields.filter(([, key]) => context[`${key}Enabled`]) : [];
   const bookingStates = [['Val', 'VALIDATED'], ['Pen', 'PENDING'], ['Rej', 'REJECTED']];
   const getFields = context => [
     ...(context.role === 'organizer' ? [['Schools', 'schools']] : []),
     ['Registrations', 'registrations'], ['Participants', 'participants'],
-    ...(context.workshopsEnabled ? workshopFields.map(([id, key]) => [`${id}Total`, `${key}_total`]) : []),
-    ...(context.workshopsEnabled ? workshopFields.flatMap(([id, key]) => bookingStates
-      .map(([suffix, status]) => [`${id}Status${suffix}`, `${key}_by_status`, status])) : []),
+    ...getWorkshopFields(context).map(([id, key]) => [`${id}Total`, `${key}_total`]),
+    ...getWorkshopFields(context).flatMap(([id, key]) => bookingStates
+      .map(([suffix, status]) => [`${id}Status${suffix}`, `${key}_by_status`, status])),
     ...[['Cre', 'CRE'], ['Pen', 'PEN'], ['Val', 'VAL'], ['Rej', 'REJ']]
       .map(([id, status]) => [`Status${id}`, 'registrations_by_status', status])
   ];
@@ -121,11 +128,11 @@
       ['FeeAmount', 'fee', 'total_amount'], ['FeeAmountVal', 'fee', 'validated_amount'],
       ['FeeAmountUnval', 'fee', 'unvalidated_amount']
     ] : []),
-    ...(context.workshopsEnabled ? [
+    ...(context.workshopsEnabled && context.discountsEnabled ? [
       ['DiscountEffectiveAmount', 'discounts', 'effective_amount'],
-      ['DiscountAppliedAmount', 'discounts', 'applied_amount'],
-      ...workshopFields.flatMap(([id, key]) => bookingStates.map(([suffix, status]) => [`${id}Amount${suffix}`, key, status]))
-    ] : [])
+      ['DiscountAppliedAmount', 'discounts', 'applied_amount']
+    ] : []),
+    ...getWorkshopFields(context).flatMap(([id, key]) => bookingStates.map(([suffix, status]) => [`${id}Amount${suffix}`, key, status]))
   ];
   const readAmount = (finance, [, section, key]) => finance?.[section]?.[key];
 
@@ -181,11 +188,34 @@
   };
   window.RegistrationDashboardApi = { getSchoolRankings, getTimeline };
 
+  const dashboardLayouts = ['organizer', 'school'].map(role => {
+    const dashboard = document.getElementById(`registration${role === 'school' ? 'School' : 'Organizer'}Dashboard`);
+    const registrations = dashboard.querySelector('.registration-dashboard-overview-card--registrations');
+    return { dashboard, registrations, nextSibling: registrations.nextSibling,
+      overview: registrations.parentElement,
+      summaries: dashboard.querySelector('.registration-dashboard-state-groups'),
+      workshopHeading: dashboard.querySelector('[data-dashboard-workshop-states] > h2') };
+  });
+  const renderDashboardLayout = context => {
+    const workshopsOnly = context.workshopsEnabled && !context.galasEnabled && !context.packsEnabled && !context.extrasEnabled;
+    for (const { dashboard, registrations, nextSibling, overview, summaries, workshopHeading } of dashboardLayouts) {
+      dashboard.classList.toggle('registration-dashboard--workshops-only', workshopsOnly);
+      if (workshopsOnly && registrations.parentElement !== summaries) summaries.prepend(registrations);
+      else if (!workshopsOnly && registrations.parentElement !== overview) overview.insertBefore(registrations, nextSibling);
+      workshopHeading.dataset.i18n = workshopsOnly ? 'registration_dashboard_kpi_workshops' : 'registration_dashboard_workshops_extras';
+      workshopHeading.textContent = t(workshopHeading.dataset.i18n, workshopsOnly ? 'Workshops' : 'Workshops and extras');
+    }
+  };
+
   const render = () => {
     const context = getContext();
+    renderDashboardLayout(context);
     renderSchoolFilter();
     document.querySelectorAll('[data-dashboard-workshop-states], [data-dashboard-workshop-amounts]').forEach(card => {
       card.hidden = !context.workshopsEnabled;
+    });
+    document.querySelectorAll('[data-dashboard-feature]').forEach(card => {
+      card.hidden = !context.workshopsEnabled || !context[`${card.dataset.dashboardFeature}Enabled`];
     });
     const feeEnabled = sameContext(state.context, context) && state.status === 'ready'
       && activeFeeTypes.includes(state.finance?.fee?.type);
