@@ -26,7 +26,8 @@ const fields = role => [...(role === 'school' ? [] : ['Schools']), 'Registration
 function harness(role) {
   const dom = new JSDOM(read('registration.html'), { url: 'http://localhost/registration.html', runScripts: 'outside-only' });
   const w = dom.window;
-  const h = { dom, w, role, calls: [], warnings: [], event: { id: 42 }, schoolId: 4, counts: counts(), amounts: amounts(),
+  const h = { dom, w, role, calls: [], schoolCalls: [], schools: [{ id: 4, name: 'Academy' }, { id: 5, name: 'Other' }],
+    warnings: [], event: { id: 42 }, schoolId: 4, counts: counts(), amounts: amounts(),
     summary: { validated_amount: 8000, unvalidated_amount: 15000, validated_extras_amount: 0,
       effective_discount_amount: 0, total_amount: 23000, pending_amount: 10655 },
     payments: { validated_amount: 12345, unvalidated_amount: 678, validated_count: 3, unvalidated_count: 2,
@@ -36,6 +37,10 @@ function harness(role) {
   h.response = data => new Response(JSON.stringify(data ?? h.payload()));
   w.fetch = async (url, options) => {
     const call = { url: new URL(url), options, headers: new Headers(options.headers) };
+    if (call.url.pathname === '/api/schools') {
+      h.schoolCalls.push(call);
+      return h.schoolOverride ? await h.schoolOverride(call) : h.response(h.schools);
+    }
     h.calls.push(call);
     return h.override ? await h.override(call) : h.response();
   };
@@ -68,6 +73,156 @@ function harness(role) {
   h.close = () => dom.window.close();
   return h;
 }
+
+async function openSchoolFilter(h) {
+  const select = h.w.document.getElementById('organizerDashboardSchoolFilter');
+  select.dispatchEvent(new h.w.Event('focus'));
+  await tick();
+  return select;
+}
+async function selectSchool(h, value) {
+  const select = h.w.document.getElementById('organizerDashboardSchoolFilter');
+  select.value = value;
+  select.dispatchEvent(new h.w.Event('change', { bubbles: true }));
+  await tick();
+}
+
+for (const role of ['organizer', 'admin']) {
+  test(`${role}: school search loads on demand, filters all dashboard data and resets without changing other views`, async () => {
+    const h = harness(role);
+    try {
+      h.event.hasWorkshopsServices = true;
+      h.override = call => {
+        const schoolId = Number(call.url.searchParams.get('school_id')) || null;
+        const body = h.payload();
+        body.school_id = schoolId;
+        if (schoolId) {
+          body.counts = { ...body.counts, schools: 1, registrations: 3, participants: 2,
+            registrations_by_status: { VAL: 2, PEN: 1, CRE: 0, REJ: 0 }, workshops_total: 4 };
+          body.finance = { ...body.finance, summary: { ...body.finance.summary, total_amount: 500, pending_amount: 200 },
+            payments: { ...body.finance.payments, validated_amount: 300 } };
+        }
+        body.counts.top_schools_by_participants = [{ school_id: 4, school_name: 'Academy', count: schoolId ? 2 : 7 }];
+        body.counts.top_schools_by_registrations = [{ school_id: 4, school_name: 'Academy', count: body.counts.registrations,
+          by_status: body.counts.registrations_by_status }];
+        body.timeline = { registrations: [{ date: '2026-10-01', count: schoolId ? 3 : 12 }], schools: [] };
+        return h.response(body);
+      };
+      await h.init();
+      assert.equal(h.schoolCalls.length, 0, 'initial dashboard needs no school list');
+      const select = await openSchoolFilter(h);
+      assert.equal(h.schoolCalls.length, 1);
+      assert.equal(h.schoolCalls[0].url.searchParams.get('event_id'), '42');
+      assert.equal(h.schoolCalls[0].headers.get('Authorization'), 'Bearer test-token');
+      assert.equal(h.schoolCalls[0].headers.get('X-Event-Id'), role === 'admin' ? '42' : null);
+      assert.deepEqual([...select.options].map(option => option.value), ['', '4', '5']);
+      await selectSchool(h, '4');
+      assert.equal(h.calls.at(-1).url.search, '?school_id=4');
+      for (const [field, value] of [['Schools', '1'], ['Registrations', '3'], ['Participants', '2'],
+        ['StatusVal', '2'], ['StatusPen', '1'], ['StatusCre', '0'], ['StatusRej', '0'], ['WorkshopsTotal', '4']]) {
+        assert.equal(h.value(field).textContent, value);
+      }
+      assert.equal(h.value('TotalAmount').textContent, h.w.formatRegistrationCurrency(500));
+      assert.equal(h.value('PaidAmount').textContent, h.w.formatRegistrationCurrency(300));
+      assert.equal(h.value('PendingAmount').textContent, h.w.formatRegistrationCurrency(200));
+      assert.equal(h.w.RegistrationDashboardApi.getSchoolRankings().topSchools[0].value, 2);
+      assert.equal(h.w.RegistrationDashboardApi.getTimeline().registrations[0].count, 3);
+      await h.navigate('payments'); await h.navigate('dashboard');
+      assert.equal(h.calls.at(-1).url.search, '?school_id=4', 'selection survives returning to Dashboard');
+      assert.equal(h.schoolCalls.length, 1);
+      h.w.document.documentElement.lang = 'es'; await tick();
+      assert.equal(select.options[0].textContent, languages.es.registration_dashboard_all_schools);
+      h.w.document.getElementById('organizerDashboardSchoolReset').click(); await tick();
+      assert.equal(select.value, '');
+      assert.equal(h.calls.at(-1).url.search, '');
+      assert.equal(h.value('Registrations').textContent, '12');
+      assert.equal(h.w.RegistrationDashboardApi.getTimeline().registrations[0].count, 12);
+      assert.equal(h.w.document.getElementById('organizerDashboardSchoolReset').disabled, true);
+      assert.equal(h.w.eval('registrationState.schools.length'), 0);
+      assert.deepEqual(h.warnings, []);
+    } finally { h.close(); }
+  });
+}
+
+test('school filter: a slow previous selection or error cannot overwrite a newer school or reset', async () => {
+  const h = harness('organizer'); const pending = [];
+  try {
+    await h.init(); await openSchoolFilter(h);
+    h.override = call => new Promise(resolve => pending.push({ call, resolve }));
+    await selectSchool(h, '4'); await selectSchool(h, '5');
+    assert.equal(h.value('Registrations').textContent, '\u2014');
+    pending[1].resolve(h.response({ ...h.payload(), school_id: 5, counts: { ...h.counts, registrations: 5 } })); await tick();
+    assert.equal(h.value('Registrations').textContent, '5');
+    pending[0].resolve(new Response('{}', { status: 500 })); await tick();
+    assert.equal(h.value('Registrations').textContent, '5');
+    await selectSchool(h, '4');
+    h.w.document.getElementById('organizerDashboardSchoolReset').click(); await tick();
+    pending[3].resolve(h.response()); await tick();
+    pending[2].resolve(h.response({ ...h.payload(), school_id: 4, counts: { ...h.counts, registrations: 4 } })); await tick();
+    assert.equal(h.value('Registrations').textContent, '12');
+    assert.deepEqual(h.warnings, []);
+  } finally { h.close(); }
+});
+
+test('school filter: wrong response scope is unavailable instead of displaying global data as school data', async () => {
+  const h = harness('organizer');
+  try {
+    await h.init(); await openSchoolFilter(h); await selectSchool(h, '4');
+    assert.equal(h.value('Registrations').textContent, '\u2014');
+    assert.equal(h.card('Registrations').dataset.apiState, 'error');
+  } finally { h.close(); }
+});
+
+test('school filter: list failures allow explicit retry without refetching the dashboard', async () => {
+  const h = harness('organizer');
+  try {
+    h.schoolOverride = () => new Response('{}', { status: 500 });
+    await h.init(); await openSchoolFilter(h); await openSchoolFilter(h);
+    assert.equal(h.schoolCalls.length, 1, 'no automatic error retries');
+    assert.equal(h.value('Registrations').textContent, '12');
+    assert.equal(h.w.document.getElementById('organizerDashboardSchoolRetry').hidden, false);
+    h.schoolOverride = null;
+    h.w.document.getElementById('organizerDashboardSchoolRetry').click(); await tick();
+    assert.equal(h.schoolCalls.length, 2);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.w.document.getElementById('organizerDashboardSchoolFilterStatus').textContent, '');
+  } finally { h.close(); }
+});
+
+test('school filter: changing events clears the selection and ignores stale school options', async () => {
+  const h = harness('admin'); let release;
+  try {
+    await h.init(); await openSchoolFilter(h);
+    h.override = call => h.response({ ...h.payload(), school_id: Number(call.url.searchParams.get('school_id')) || null });
+    await selectSchool(h, '4');
+    await h.navigate('payments'); h.event.id = 43; await h.navigate('dashboard');
+    assert.equal(h.calls.at(-1).url.search, '');
+    const select = h.w.document.getElementById('organizerDashboardSchoolFilter');
+    assert.equal(select.value, '');
+    assert.equal(select.options.length, 1);
+    h.schoolOverride = () => new Promise(resolve => { release = resolve; });
+    await openSchoolFilter(h); await h.navigate('payments'); h.event.id = 44; await h.navigate('dashboard');
+    release(h.response([{ id: 99, name: 'Old event school' }])); await tick();
+    assert.equal(select.options.length, 1);
+    h.schoolOverride = null; await openSchoolFilter(h);
+    assert.equal(h.schoolCalls.at(-1).url.searchParams.get('event_id'), '44');
+    assert.equal(select.options.length, 3);
+  } finally { h.close(); }
+});
+
+test('school role cannot use the organizer school selector or fetch its options', async () => {
+  const h = harness('school');
+  try {
+    await h.init();
+    const select = await openSchoolFilter(h);
+    select.add(new h.w.Option('Other school', '5'));
+    await selectSchool(h, '5');
+    assert.equal(h.schoolCalls.length, 0);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.calls[0].url.search, '');
+    assert.equal(h.value('Registrations').textContent, '12');
+  } finally { h.close(); }
+});
 
 for (const role of ['organizer', 'admin', 'school']) {
   test(`${role}: counters, states, amounts and payments all use API`, async () => {

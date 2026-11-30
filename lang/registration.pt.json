@@ -128,6 +128,7 @@
   "registration_dashboard_title_school": "Dashboard da escola",
   "registration_dashboard_text_school": "Visão geral dos teus participantes e inscrições.",
   "registration_dashboard_kpi_schools": "Escolas/Particulares",
+  "registration_dashboard_all_schools": "Todas as escolas",
   "registration_dashboard_api_loading": "A carregar…",
   "registration_dashboard_api_unavailable": "Indisponível",
   "registration_dashboard_kpi_participants": "Participantes",

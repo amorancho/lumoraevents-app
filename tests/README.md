@@ -24,7 +24,7 @@ en pestañas ocultas.
 
 | Subvista | Consultas al entrar |
 | --- | --- |
-| Dashboard | Solo `/api/registrations/dashboard`: tarjetas, ambos top 5 y las dos series temporales de organización |
+| Dashboard | `/api/registrations/dashboard`: tarjetas, ambos top 5 y las dos series temporales de organización. `/api/schools?event_id=…` solo al abrir el buscador de escuelas |
 | Datos de escuela | `/api/schools/:id` |
 | Participantes | `/api/participants` con ámbito de evento/escuela; organización también carga escuelas para su filtro |
 | Inscripciones, escuela | Categorías, estilos e inscripciones propias; disponibilidad si el evento usa cupos |
@@ -56,7 +56,15 @@ No hay polling ni reintentos automáticos ante errores o respuestas 429.
 
 Los dos top 5 toman directamente `count` y el orden de
 `counts.top_schools_by_participants` y `counts.top_schools_by_registrations`.
-El dashboard ya no consulta listas de participantes, escuelas ni inscripciones.
+Los cálculos del dashboard no usan listas de participantes, escuelas ni inscripciones.
+El selector de organización/admin es la única excepción para escuelas: carga sus
+opciones al enfocarlo, con buscador Tom Select y reintento manual si falla.
+Elegir una escuela vuelve a consultar `/api/registrations/dashboard?school_id=…`;
+«Todas las escuelas» y el botón de restablecer omiten el parámetro y recargan el
+resumen global. La selección solo pertenece al Dashboard, se conserva al volver
+a la pestaña y se limpia al cambiar de evento o sesión. El rol school conserva
+su ámbito autenticado. La respuesta debe coincidir con el evento y la escuela
+seleccionados; las respuestas antiguas se descartan.
 El top de participantes devuelve solo `school_id`, `school_name` y `count`.
 El top de inscripciones conserva `by_status`: CRE/PEN/VAL/REJ se pintan como
 segmentos de una barra apilada, con colores y leyenda de estados y el total al
@@ -80,7 +88,8 @@ School no recibe ni solicita las series temporales.
   cancelaciones y escrituras completadas después de abandonar la pantalla.
 - `registration-dashboard-api`: contadores, estados, importes y pagos API;
   unidades en céntimos, FEE NON/PAR/REG/SCH, reservas por estado, permisos,
-  traducciones, errores y respuestas de otro evento o escuela.
+  traducciones, errores y respuestas de otro evento o escuela; carga diferida
+  del selector, filtro por escuela, restablecer todas y cambios rápidos de filtro.
 - `registration-dashboard-rankings`: valores y orden API de ambos top 5, barras
   apiladas cuya suma debe coincidir con count, totales, series diarias, marcador de
   hoy, ceros, vacíos, errores, cargas, idioma y respuestas antiguas.
@@ -96,8 +105,8 @@ School no recibe ni solicita las series temporales.
 
 Los endpoints y las agregaciones del Dashboard se implementan en el repositorio
 vecino `lumoraevents-api`; su contrato está en
-`docs/registration-dashboard-frontend-contract.md`. Este cambio de carga por
-subvista no modifica esos contratos.
+`docs/registration-dashboard-frontend-contract.md`. El filtro por escuela requiere
+el cambio de ese endpoint en ambos repositorios; desplegar primero la API.
 
 Las pruebas usan respuestas simuladas. La validación con datos reales requiere un
 entorno y credenciales de prueba.

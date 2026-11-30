@@ -3659,6 +3659,47 @@
   box-shadow: var(--lm-shadow-sm);
 }
 .registration-dashboard-overview-card[hidden] { display: none; }
+.registration-dashboard-school-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--lm-space-2);
+}
+.registration-dashboard-school-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--lm-space-1);
+  min-width: 0;
+}
+.registration-dashboard-school-controls > :is(select, .ts-wrapper) {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+}
+.registration-dashboard-school-controls > .lm-btn {
+  flex: 0 0 auto;
+  padding: var(--lm-space-2);
+}
+.registration-dashboard-school-controls :is(select, .ts-control) {
+  font-size: var(--lm-font-table-header);
+}
+.registration-dashboard-school-controls .ts-control > .item {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.registration-dashboard-school-controls .ts-control input {
+  min-width: 0;
+  max-width: 100%;
+}
+.registration-dashboard-school-feedback {
+  color: var(--lm-text-muted);
+  font-size: var(--lm-font-table-header);
+}
+.registration-dashboard-school-feedback:not(:has(#organizerDashboardSchoolFilterStatus:not(:empty))) {
+  display: none;
+}
+.registration-dashboard-school-feedback [hidden] { display: none; }
 .registration-dashboard-payment-card { box-shadow: none; }
 .registration-dashboard-amount-card { box-shadow: none; }
 #dashboard :is(.registration-dashboard-amounts-section, .registration-dashboard-payment-section) { gap: var(--lm-space-2); }
@@ -3865,7 +3906,7 @@
 }
 @media (min-width: 576px) {
   #dashboard .registration-dashboard-overview-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 4fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 2fr) minmax(0, 4fr) minmax(0, 1fr);
     align-items: stretch;
   }
   #dashboard #registrationSchoolDashboard .registration-dashboard-overview-grid {
@@ -3879,6 +3920,9 @@
   }
 }
 @media (max-width: 575.98px) {
+  #dashboard #registrationOrganizerDashboard .registration-dashboard-overview-grid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
   .registration-dashboard-overview-card--registrations {
     order: -1;
   }

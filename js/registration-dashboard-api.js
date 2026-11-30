@@ -1,14 +1,96 @@
 // Dashboard values come from the API. Never write API data to registrationState.
 (() => {
   const state = { requestId: 0, context: null, status: 'idle', counts: null, finance: null, timeline: null };
+  const schoolFilter = { session: null, schoolId: null, status: 'idle', requestId: 0, select: null };
+  const filterElement = document.getElementById('organizerDashboardSchoolFilter');
+  const resetButton = document.getElementById('organizerDashboardSchoolReset');
+  const retryButton = document.getElementById('organizerDashboardSchoolRetry');
   const getContext = () => {
     const user = getUserFromToken();
     const role = getRegistrationRole(user);
-    return { eventId: Number(getEvent()?.id), role, schoolId: role === 'school' ? Number(user?.id) : null,
+    const session = getRegistrationSessionKey();
+    return { eventId: Number(getEvent()?.id), role, session,
+      schoolId: role === 'school' ? Number(user?.id) : schoolFilter.session === session ? schoolFilter.schoolId : null,
       workshopsEnabled: Number(getEvent()?.hasWorkshopsServices) === 1 };
   };
   const sameContext = (a, b) => a && b && a.eventId === b.eventId && a.role === b.role && a.schoolId === b.schoolId
-    && a.workshopsEnabled === b.workshopsEnabled;
+    && a.session === b.session && a.workshopsEnabled === b.workshopsEnabled;
+  const allSchoolsLabel = () => t('registration_dashboard_all_schools', 'All schools');
+  const renderSchoolFilter = () => {
+    if (!filterElement || getContext().role !== 'organizer') return;
+    if (schoolFilter.select) {
+      schoolFilter.select.updateOption('', { value: '', text: allSchoolsLabel() });
+      const placeholder = t('registration_competitions_participant_placeholder', 'Type to search...');
+      schoolFilter.select.settings.placeholder = placeholder;
+      schoolFilter.select.control_input.setAttribute('placeholder', placeholder);
+    } else if (filterElement.options[0]) filterElement.options[0].textContent = allSchoolsLabel();
+    resetButton.disabled = schoolFilter.schoolId === null;
+    resetButton.title = allSchoolsLabel();
+    resetButton.setAttribute('aria-label', allSchoolsLabel());
+    const statusElement = document.getElementById('organizerDashboardSchoolFilterStatus');
+    statusElement.textContent = schoolFilter.status === 'loading'
+      ? t('registration_dashboard_api_loading', 'Loading…')
+      : schoolFilter.status === 'error' ? t('schools_load_error', 'Error loading schools.') : '';
+    retryButton.hidden = schoolFilter.status !== 'error';
+  };
+  const initializeSchoolFilter = () => {
+    const context = getContext();
+    if (!filterElement || context.role !== 'organizer') return;
+    if (schoolFilter.session !== context.session) {
+      schoolFilter.select?.destroy();
+      schoolFilter.select = null;
+      schoolFilter.session = context.session;
+      schoolFilter.schoolId = null;
+      schoolFilter.status = 'idle';
+      schoolFilter.requestId++;
+      filterElement.replaceChildren(new Option(allSchoolsLabel(), ''));
+    }
+    if (window.TomSelect && !schoolFilter.select) {
+      schoolFilter.select = new TomSelect(filterElement, {
+        maxItems: 1, maxOptions: null, create: false, allowEmptyOption: true,
+        placeholder: t('registration_competitions_participant_placeholder', 'Type to search...'),
+        onFocus: () => loadSchoolOptions()
+      });
+    }
+    renderSchoolFilter();
+  };
+  const loadSchoolOptions = async () => {
+    if (registrationNavigationState.activeKey !== 'dashboard' || getContext().role !== 'organizer') return;
+    initializeSchoolFilter();
+    if (['loading', 'ready', 'error'].includes(schoolFilter.status)) return;
+    const context = getContext();
+    const requestId = ++schoolFilter.requestId;
+    schoolFilter.status = 'loading';
+    renderSchoolFilter();
+    // The list belongs only to this selector, never to another subview's state.
+    const isCurrent = () => requestId === schoolFilter.requestId
+      && context.session === getContext().session && getContext().role === 'organizer'
+      && registrationNavigationState.activeKey === 'dashboard';
+    try {
+      const response = await lumoraApiFetch(`/api/schools?event_id=${context.eventId}`, { cache: 'no-store' }, {
+        auth: 'required', eventContext: 'current'
+      });
+      if (!isCurrent()) return;
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const schools = await response.json();
+      if (!isCurrent()) return;
+      if (!Array.isArray(schools)) throw new Error('Invalid school options');
+      for (const school of schools) {
+        if (!Number.isSafeInteger(Number(school.id)) || Number(school.id) <= 0) continue;
+        const value = String(school.id);
+        const text = school.name || school.school_name || '-';
+        if (schoolFilter.select) schoolFilter.select.addOption({ value, text });
+        else filterElement.add(new Option(text, value));
+      }
+      schoolFilter.select?.refreshOptions(false);
+      schoolFilter.status = 'ready';
+    } catch (error) {
+      if (!isCurrent()) return;
+      schoolFilter.status = 'error';
+      console.warn('Dashboard school options request failed:', error);
+    }
+    if (isCurrent()) renderSchoolFilter();
+  };
   const workshopFields = [['Workshops', 'workshops'], ['Galas', 'galas'], ['Packs', 'packs'], ['Extras', 'extras']];
   const bookingStates = [['Val', 'VALIDATED'], ['Pen', 'PENDING'], ['Rej', 'REJECTED']];
   const getFields = context => [
@@ -101,6 +183,7 @@
 
   const render = () => {
     const context = getContext();
+    renderSchoolFilter();
     document.querySelectorAll('[data-dashboard-workshop-states], [data-dashboard-workshop-amounts]').forEach(card => {
       card.hidden = !context.workshopsEnabled;
     });
@@ -150,9 +233,10 @@
     }
   };
 
-  window.addEventListener('registration:panel-changed', async (event) => {
+  const loadDashboard = async () => {
     const requestId = ++state.requestId;
-    if (event.detail?.key !== 'dashboard') return;
+    if (registrationNavigationState.activeKey !== 'dashboard') return;
+    initializeSchoolFilter();
     const context = getContext();
     if (!['school', 'organizer'].includes(context.role)) return;
     state.context = context;
@@ -164,7 +248,9 @@
     const isCurrent = () => requestId === state.requestId
       && registrationNavigationState.activeKey === 'dashboard' && sameContext(context, getContext());
     try {
-      const response = await lumoraApiFetch('/api/registrations/dashboard', { cache: 'no-store' }, {
+      const path = '/api/registrations/dashboard'
+        + (context.role === 'organizer' && context.schoolId !== null ? `?school_id=${context.schoolId}` : '');
+      const response = await lumoraApiFetch(path, { cache: 'no-store' }, {
         auth: 'required', eventContext: 'current'
       });
       if (!isCurrent()) return;
@@ -207,6 +293,36 @@
       state.timeline = null;
       render();
       console.warn('Registration dashboard API request failed:', error);
+    }
+  };
+
+  filterElement?.addEventListener('focus', () => loadSchoolOptions());
+  filterElement?.addEventListener('change', () => {
+    if (getContext().role !== 'organizer' || registrationNavigationState.activeKey !== 'dashboard'
+      || schoolFilter.session !== getContext().session) return;
+    const schoolId = filterElement.value === '' ? null : Number(filterElement.value);
+    if (schoolId !== null && (!Number.isSafeInteger(schoolId) || schoolId <= 0)) return;
+    if (schoolId === schoolFilter.schoolId) return;
+    schoolFilter.schoolId = schoolId;
+    loadDashboard();
+  });
+  resetButton?.addEventListener('click', () => {
+    if (getContext().role !== 'organizer' || schoolFilter.schoolId === null) return;
+    if (schoolFilter.select) schoolFilter.select.setValue('', true);
+    else filterElement.value = '';
+    filterElement.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  retryButton?.addEventListener('click', () => {
+    if (schoolFilter.status !== 'error') return;
+    schoolFilter.status = 'idle';
+    loadSchoolOptions();
+  });
+  window.addEventListener('registration:panel-changed', event => {
+    if (event.detail?.key === 'dashboard') loadDashboard();
+    else {
+      state.requestId++;
+      schoolFilter.requestId++;
+      if (schoolFilter.status === 'loading') schoolFilter.status = 'idle';
     }
   });
 
