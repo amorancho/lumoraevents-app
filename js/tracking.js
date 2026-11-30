@@ -491,11 +491,18 @@ function initCategoryGeneralRanking() {
   if (!button || !modalElement || button.dataset.initialized) return;
   button.dataset.initialized = 'true';
   const form = element('Form');
-  const select = element('Select');
+  const categoryFilter = element('CategoryFilter');
+  const styleFilter = element('StyleFilter');
+  const competitionList = element('CompetitionList');
+  const selectAll = element('SelectAll');
+  const clear = element('Clear');
+  const selectionPanel = element('Selection');
+  const resultsPanel = element('Results');
+  const back = element('Back');
   const viewButton = element('ViewBtn');
   const menuStatus = element('MenuStatus');
   const menuError = element('MenuError');
-  const categoriesRetry = element('CategoriesRetry');
+  const competitionsRetry = element('CompetitionsRetry');
   const body = element('Body');
   const loading = element('Loading');
   const error = element('Error');
@@ -505,8 +512,10 @@ function initCategoryGeneralRanking() {
   const rows = element('Rows');
   const retry = element('Retry');
   const modal = bootstrap.Modal.getOrCreateInstance(modalElement);
-  let categories = [];
-  let categoriesLoading = false;
+  let competitions = [];
+  let competitionsLoading = false;
+  let optionsEventId = null;
+  const selectedIds = new Set();
   let menuVersion = 0;
   let rankingVersion = 0;
   let rankingBusy = false;
@@ -518,11 +527,71 @@ function initCategoryGeneralRanking() {
     target.textContent = message;
     target.classList.toggle('d-none', !message);
   };
+  const filteredCompetitions = () => competitions.filter(competition =>
+    (!categoryFilter.value || String(competition.categoryId) === categoryFilter.value)
+    && (!styleFilter.value || String(competition.styleId) === styleFilter.value));
   const updateControls = () => {
-    select.disabled = categoriesLoading || !categories.length;
-    categoriesRetry.disabled = categoriesLoading;
-    viewButton.disabled = categoriesLoading || rankingBusy || !validId(select.value)
-      || !categories.some(category => String(category.id) === select.value);
+    const visible = filteredCompetitions();
+    const checkedCount = visible.filter(competition => selectedIds.has(competition.id)).length;
+    categoryFilter.disabled = styleFilter.disabled = competitionsLoading || !competitions.length;
+    competitionsRetry.disabled = competitionsLoading;
+    selectAll.disabled = competitionsLoading || !visible.length;
+    selectAll.checked = visible.length > 0 && checkedCount === visible.length;
+    selectAll.indeterminate = checkedCount > 0 && checkedCount < visible.length;
+    clear.disabled = competitionsLoading || !selectedIds.size;
+    viewButton.disabled = competitionsLoading || rankingBusy || !competitions.some(competition => selectedIds.has(competition.id));
+    element('SelectionCount').textContent = text('selected_count', '{count} competitions selected')
+      .replace('{count}', String(selectedIds.size));
+  };
+  const renderCompetitionOptions = () => {
+    competitionList.replaceChildren();
+    const visible = filteredCompetitions();
+    for (const competition of visible) {
+      const label = document.createElement('label');
+      label.className = 'tracking-ranking-competition-option';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.className = 'form-check-input';
+      input.value = String(competition.id);
+      input.checked = selectedIds.has(competition.id);
+      const names = document.createElement('span');
+      names.className = 'tracking-ranking-competition-names';
+      const category = document.createElement('span');
+      category.className = 'tracking-ranking-competition-category';
+      category.textContent = competition.categoryName;
+      const style = document.createElement('span');
+      style.className = 'tracking-ranking-competition-style';
+      style.textContent = competition.styleName;
+      names.append(category, style);
+      const count = document.createElement('span');
+      count.className = 'tracking-ranking-competition-count';
+      const value = document.createElement('strong');
+      value.textContent = String(competition.participants);
+      const countLabel = document.createElement('span');
+      countLabel.textContent = text('participants', 'Participants');
+      count.append(value, countLabel);
+      label.append(input, names, count);
+      competitionList.appendChild(label);
+    }
+    menuStatus.textContent = !menuError.classList.contains('d-none') ? '' : competitionsLoading ? t('loading', 'Loading...')
+      : !competitions.length ? text('no_competitions', 'No competitions are available for this event.')
+      : !visible.length ? text('no_matches', 'No competitions match these filters.') : '';
+    updateControls();
+  };
+  const populateFilter = (select, idKey, nameKey, allLabel) => {
+    const selected = select.value;
+    select.replaceChildren(new Option(allLabel, ''));
+    const options = new Map(competitions.map(competition => [competition[idKey], competition[nameKey]]));
+    for (const [id, name] of options) select.add(new Option(name, String(id)));
+    select.value = options.has(Number(selected)) ? selected : '';
+  };
+  const showSelection = () => {
+    selectionPanel.classList.remove('d-none');
+    resultsPanel.classList.add('d-none');
+    back.classList.add('d-none');
+    retry.classList.add('d-none');
+    element('CategoryName').textContent = '';
+    renderCompetitionOptions();
   };
 
   async function request(path, eventId, signal) {
@@ -534,40 +603,61 @@ function initCategoryGeneralRanking() {
     return data;
   }
 
-  async function loadCategories() {
+  async function loadCompetitions() {
     const version = ++menuVersion;
-    const selected = select.value;
     const eventId = Number(getEvent()?.id);
-    categoriesLoading = true;
-    categories = [];
-    select.replaceChildren(new Option(t('select_category', 'Select a category'), ''));
+    if (optionsEventId !== eventId) {
+      selectedIds.clear();
+      categoryFilter.value = styleFilter.value = '';
+    }
+    competitionsLoading = true;
+    competitions = [];
+    competitionList.replaceChildren();
     menuStatus.textContent = t('loading', 'Loading...');
     setError(menuError);
-    categoriesRetry.classList.add('d-none');
+    competitionsRetry.classList.add('d-none');
     updateControls();
     try {
-      const data = await request(`/api/categories?event_id=${eventId}`, eventId);
+      const data = await request(`/api/competitions?event_id=${eventId}`, eventId);
       if (version !== menuVersion) return;
       if (!Array.isArray(data)) throw new Error(text('load_error', 'Unable to load the category ranking.'));
-      categories = data.filter(category => validId(category.id));
-      categories.forEach(category => select.add(new Option(category.name, String(category.id))));
-      select.value = selected;
-      menuStatus.textContent = categories.length ? '' : text('no_categories', 'No categories are available for this event.');
+      const seen = new Set();
+      competitions = data.filter(competition => {
+        if (!validId(competition.id) || !validId(competition.category_id) || !validId(competition.style_id)
+          || seen.has(Number(competition.id))) return false;
+        seen.add(Number(competition.id));
+        return true;
+      }).map(competition => ({
+        id: Number(competition.id), categoryId: Number(competition.category_id), styleId: Number(competition.style_id),
+        categoryName: competition.category_name || `#${competition.category_id}`,
+        styleName: competition.style_name || `#${competition.style_id}`,
+        participants: Number.isSafeInteger(Number(competition.num_dancers)) && Number(competition.num_dancers) >= 0
+          ? Number(competition.num_dancers) : '—'
+      }));
+      optionsEventId = eventId;
+      for (const id of selectedIds) if (!seen.has(id)) selectedIds.delete(id);
+      populateFilter(categoryFilter, 'categoryId', 'categoryName', t('tracking_filters_all_categories', 'All categories'));
+      populateFilter(styleFilter, 'styleId', 'styleName', t('tracking_filters_all_styles', 'All styles'));
     } catch (failure) {
       if (version !== menuVersion) return;
       menuStatus.textContent = '';
       setError(menuError, failure.message || text('load_error', 'Unable to load the category ranking.'));
-      categoriesRetry.classList.remove('d-none');
+      competitionsRetry.classList.remove('d-none');
     } finally {
       if (version === menuVersion) {
-        categoriesLoading = false;
-        updateControls();
+        competitionsLoading = false;
+        renderCompetitionOptions();
       }
     }
   }
 
   async function showRanking(context) {
     if (rankingBusy) return;
+    if (!validId(context.eventId) || !Array.isArray(context.categoryIds) || !context.categoryIds.length
+      || !context.categoryIds.every(validId)) {
+      setError(menuError, text('select_required', 'Select at least one competition.'));
+      return;
+    }
     selection = context;
     const version = ++rankingVersion;
     controller = new AbortController();
@@ -582,13 +672,16 @@ function initCategoryGeneralRanking() {
     retry.classList.add('d-none');
     loading.classList.remove('d-none');
     body.setAttribute('aria-busy', 'true');
-    bootstrap.Dropdown.getOrCreateInstance(button).hide();
-    modal.show();
+    selectionPanel.classList.add('d-none');
+    resultsPanel.classList.remove('d-none');
+    back.classList.remove('d-none');
     try {
-      const params = new URLSearchParams({ event_id: String(context.eventId), category_id: String(context.categoryId) });
+      const params = new URLSearchParams({ event_id: String(context.eventId), categories_id: context.categoryIds.join(',') });
       const data = await request(`/api/competitions/general-ranking?${params}`, context.eventId, controller.signal);
       if (version !== rankingVersion) return;
-      if (Number(data?.event_id) !== context.eventId || Number(data?.category_id) !== context.categoryId
+      const returnedIds = Array.isArray(data?.categories_id) ? data.categories_id.map(Number) : [];
+      if (Number(data?.event_id) !== context.eventId || returnedIds.length !== context.categoryIds.length
+        || new Set(returnedIds).size !== returnedIds.length || !context.categoryIds.every(id => returnedIds.includes(id))
         || !Array.isArray(data.ranking) || !Array.isArray(data.pending_styles) || typeof data.is_provisional !== 'boolean') {
         throw new Error(text('load_error', 'Unable to load the category ranking.'));
       }
@@ -621,25 +714,53 @@ function initCategoryGeneralRanking() {
     }
   }
 
-  button.addEventListener('show.bs.dropdown', loadCategories);
-  button.addEventListener('hidden.bs.dropdown', () => { menuVersion++; });
-  select.addEventListener('change', updateControls);
-  categoriesRetry.addEventListener('click', () => { if (!categoriesLoading) loadCategories(); });
+  button.addEventListener('click', () => {
+    showSelection();
+    modal.show();
+    loadCompetitions();
+  });
+  [categoryFilter, styleFilter].forEach(select => select.addEventListener('change', renderCompetitionOptions));
+  competitionList.addEventListener('change', event => {
+    if (!event.target.matches('input[type="checkbox"]') || competitionsLoading) return;
+    const id = Number(event.target.value);
+    if (!competitions.some(competition => competition.id === id)) return;
+    event.target.checked ? selectedIds.add(id) : selectedIds.delete(id);
+    updateControls();
+  });
+  selectAll.addEventListener('change', () => {
+    if (competitionsLoading) return;
+    filteredCompetitions().forEach(competition => selectAll.checked ? selectedIds.add(competition.id) : selectedIds.delete(competition.id));
+    renderCompetitionOptions();
+  });
+  clear.addEventListener('click', () => { selectedIds.clear(); renderCompetitionOptions(); });
+  competitionsRetry.addEventListener('click', () => { if (!competitionsLoading) loadCompetitions(); });
   form.addEventListener('submit', event => {
     event.preventDefault();
-    if (categoriesLoading || rankingBusy || !form.reportValidity()) return;
-    const category = categories.find(category => String(category.id) === select.value);
+    if (competitionsLoading || rankingBusy || !form.reportValidity()) return;
+    const selected = competitions.filter(competition => selectedIds.has(competition.id));
     const eventId = Number(getEvent()?.id);
-    if (!category || !validId(category.id) || !validId(eventId)) {
-      setError(menuError, t('select_category', 'Select a category'));
+    if (!selected.length || !validId(eventId) || optionsEventId !== eventId) {
+      setError(menuError, text('select_required', 'Select at least one competition.'));
       return;
     }
-    showRanking({ eventId, categoryId: Number(category.id), name: category.name });
+    showRanking({ eventId, competitionIds: selected.map(competition => competition.id),
+      categoryIds: [...new Set(selected.map(competition => competition.categoryId))],
+      name: selected.map(competition => `${competition.categoryName} · ${competition.styleName}`).join(', ') });
+  });
+  back.addEventListener('click', () => {
+    rankingVersion++;
+    controller?.abort();
+    rankingBusy = false;
+    body.setAttribute('aria-busy', 'false');
+    showSelection();
+    categoryFilter.focus();
   });
   retry.addEventListener('click', () => { if (selection) showRanking(selection); });
   modalElement.addEventListener('hide.bs.modal', () => {
+    menuVersion++;
     rankingVersion++;
     controller?.abort();
+    competitionsLoading = false;
     rankingBusy = false;
     body.setAttribute('aria-busy', 'false');
     updateControls();
