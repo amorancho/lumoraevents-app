@@ -535,6 +535,69 @@ for (const resource of ['workshops', 'packs', 'services']) {
   });
 }
 
+const workshopPricePeriods = [
+  ['general fallback', {}, '2026-10-01', '2026-12-31'],
+  ['wider workshop period', { regWsStart: '2026-09-01T15:00:00', regWsEnd: '2027-01-31T09:00:00' }, '2026-09-01', '2027-01-31'],
+  ['narrower workshop period', { regWsStart: '2026-11-01', regWsEnd: '2026-11-30' }, '2026-11-01', '2026-11-30'],
+  ['fallback end only', { regWsStart: '2026-09-01', regWsEnd: null }, '2026-09-01', '2026-12-31'],
+  ['fallback start only', { regWsStart: '', regWsEnd: '2027-01-31' }, '2026-10-01', '2027-01-31'],
+  ['workshop dates without general dates', { registrationStart: null, registrationEnd: null, regWsStart: '2026-09-01', regWsEnd: '2027-01-31' }, '2026-09-01', '2027-01-31']
+];
+for (const mode of ['individual', 'bulk']) {
+  for (const [name, dates, start, end] of workshopPricePeriods) {
+    test(`${mode} workshop prices use ${name} for date limits and save validation`, async () => {
+      const h = harness({ role: 'organizer' });
+      Object.assign(h.event, dates);
+      try {
+        await h.init('extras-workshops');
+        await h.click(mode === 'bulk' ? '#extras-workshops [data-extras-action="bulk-prices"]' : '#extras-workshops [data-extras-action="prices"][data-id="11"]');
+        const form = h.w.document.querySelector('#registrationExtrasModal form');
+        const fields = mode === 'bulk' ? [...form.querySelectorAll('[data-range-field="inicio"], [data-range-field="fin"]')] : [form.elements.start_date, form.elements.end_date];
+        for (const field of fields) {
+          assert.equal(field.min, start);
+          assert.equal(field.max, end);
+        }
+        assert.equal(form.querySelector('[type="submit"]').disabled, false);
+        const offset = (value, days) => {
+          const date = new Date(`${value}T00:00:00Z`);
+          date.setUTCDate(date.getUTCDate() + days);
+          return date.toISOString().slice(0, 10);
+        };
+        const submitRange = async (first, last) => {
+          if (mode === 'bulk') { fillBulkRange(h, 0, first, last, '25'); await h.submit(); }
+          else await h.submit({ start_date: first, end_date: last, price: '25' });
+        };
+        await submitRange(offset(start, -1), start);
+        assert.equal(h.lastMutation(), undefined);
+        await submitRange(end, offset(end, 1));
+        assert.equal(h.lastMutation(), undefined);
+        await submitRange(start, end);
+        assert.equal(h.lastMutation().method, 'POST');
+        assert.equal(h.lastMutation().path, mode === 'bulk' ? '/admin/workshops/prices' : '/admin/workshops/11/prices');
+        assert.deepEqual(h.lastMutation().body, mode === 'bulk'
+          ? { event_id: 42, ranges: [{ inicio: start, fin: end, precio: '25' }] }
+          : { start_date: start, end_date: end, price: '25' });
+      } finally { h.close(); }
+    });
+  }
+}
+
+test('pack and service price limits retain the general registration period', async () => {
+  for (const [resource, productId] of [['packs', 7], ['services', 31]]) {
+    const h = harness({ role: 'organizer' });
+    Object.assign(h.event, { regWsStart: '2026-09-01', regWsEnd: '2027-01-31' });
+    try {
+      await h.init(`extras-${resource}`);
+      await h.click(`#extras-${resource} [data-extras-action="prices"][data-id="${productId}"]`);
+      const form = h.w.document.querySelector('#registrationExtrasModal form');
+      for (const name of ['start_date', 'end_date']) {
+        assert.equal(form.elements[name].min, '2026-10-01');
+        assert.equal(form.elements[name].max, '2026-12-31');
+      }
+    } finally { h.close(); }
+  }
+});
+
 test('date prices reject shared endpoints, reversed dates, outside dates and invalid amounts', async () => {
   const h = harness({ role: 'organizer' });
   h.prices['workshops/11'] = [{ id: 100, start_date: '2026-11-01', end_date: '2026-11-30', price: 25 }];

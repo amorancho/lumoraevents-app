@@ -710,13 +710,20 @@ window.RegistrationExtras = (() => {
     const parsed = new Date(`${value}T00:00:00Z`);
     return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value ? value : '';
   }
+  function priceRegistrationPeriod(resource) {
+    const event = getEvent();
+    const first = resource === 'workshops' ? event?.regWsStart || event?.registrationStart : event?.registrationStart;
+    const last = resource === 'workshops' ? event?.regWsEnd || event?.registrationEnd : event?.registrationEnd;
+    const start = calendarDay(String(first || '').slice(0, 10));
+    const end = calendarDay(String(last || '').slice(0, 10));
+    return { start, end, periodValid: Boolean(start && end && start <= end) };
+  }
+
   async function openBulkWorkshopPrices(ctx) {
     if (!canManage(ctx) || ctx.resource !== 'workshops') return;
     const generation = state.generation;
     const eventId = id(getEvent()?.id);
-    const start = calendarDay(String(getEvent()?.registrationStart || '').slice(0, 10));
-    const end = calendarDay(String(getEvent()?.registrationEnd || '').slice(0, 10));
-    const periodValid = Boolean(start && end && start <= end);
+    const { start, end, periodValid } = priceRegistrationPeriod('workshops');
     let existing = [], ready = false, sequence = 0, refreshing = false;
     const content = `<p class="small text-body-secondary">${html(text('bulk_prices_hint'))}</p>${periodValid ? '' : notice(text('price_period_missing'), 'warning')}
       <fieldset class="extras-price-fields" data-bulk-price-fields disabled><legend class="visually-hidden">${html(text('prices'))}</legend><div data-bulk-price-ranges></div><button type="button" class="btn btn-outline-primary btn-sm mt-2" data-bulk-price-action="add">${html(text('add_price'))}</button></fieldset>
@@ -820,9 +827,7 @@ window.RegistrationExtras = (() => {
     if (!canManage(ctx) || !['workshops', 'packs', 'services'].includes(ctx.resource)) return;
     const generation = state.generation;
     const path = `/admin/${ctx.resource}/${id(row.id)}`;
-    const start = calendarDay(String(getEvent()?.registrationStart || '').slice(0, 10));
-    const end = calendarDay(String(getEvent()?.registrationEnd || '').slice(0, 10));
-    const periodValid = Boolean(start && end && start <= end);
+    const { start, end, periodValid } = priceRegistrationPeriod(ctx.resource);
     let prices = [], editing = null, ready = false, reloading = false;
     const priceLabel = t('registration_category_prices_price', text('price'));
     const dateField = name => `<div class="extras-form-field"><label class="form-label" for="extras-field-${name}">${html(text(name))}</label><input class="form-control lm-input" id="extras-field-${name}" name="${name}" type="date"${start ? ` min="${start}"` : ''}${end ? ` max="${end}"` : ''} required></div>`;
