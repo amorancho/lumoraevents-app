@@ -3144,6 +3144,16 @@
 .registration-dashboard-panel-card .card-header { border-color: var(--lm-border); border-radius: calc(var(--lm-radius-lg) - 1px) calc(var(--lm-radius-lg) - 1px) 0 0; background: var(--lm-surface); font-weight: 700; }
 .registration-content .registration-dashboard-panel-card.card { background: transparent; }
 .registration-dashboard-panel-card .card-body { min-width: 0; overflow-x: auto; }
+.registration-dashboard-breakdown { min-width: 0; }
+.registration-dashboard-breakdown-scroll {
+  max-height: 20rem;
+  overflow: auto;
+  border-radius: 0 0 calc(var(--lm-radius-lg) - 1px) calc(var(--lm-radius-lg) - 1px);
+}
+.registration-dashboard-breakdown-scroll:focus-visible {
+  outline: 2px solid var(--lm-cyan);
+  outline-offset: -2px;
+}
 .registration-dashboard-kpi-icon { color: var(--lm-blue); background: #122b42; }
 .registration-dashboard-status-card[data-status="CRE"], .registration-dashboard-finance-card[data-finance="total"] { background: linear-gradient(135deg, #122b42, var(--lm-surface)); }
 .registration-dashboard-status-card[data-status="PEN"], .registration-dashboard-finance-card[data-finance="pending"], .registration-dashboard-finance-card[data-finance="fee"], .registration-dashboard-finance-card[data-finance="validation"] { background: linear-gradient(135deg, #302817, var(--lm-surface)); }

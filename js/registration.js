@@ -1407,6 +1407,7 @@ function initOrganizerDashboard() {
   const chartElements = {
     registrationsByDay: document.getElementById('organizerDashboardRegistrationsByDayChart'),
     schoolsByDay: document.getElementById('organizerDashboardSchoolsByDayChart'),
+    categoryStyle: document.getElementById('organizerDashboardCategoryStyleChart'),
     topSchools: document.getElementById('organizerDashboardTopSchoolsChart'),
     topRegistrationSchools: document.getElementById('organizerDashboardTopRegistrationSchoolsChart')
   };
@@ -1419,6 +1420,7 @@ function initOrganizerDashboard() {
     }
 
     const orderedCards = [
+      document.getElementById('organizerDashboardCategoryStyle'),
       chartElements.topSchools?.closest('.card'),
       chartElements.topRegistrationSchools?.closest('.card'),
       chartElements.registrationsByDay?.closest('.card'),
@@ -1565,12 +1567,14 @@ function initOrganizerDashboard() {
       || { status: 'loading', topSchools: [], topRegistrationSchools: [] };
     const timeline = window.RegistrationDashboardApi?.getTimeline()
       || { status: 'loading', registrations: [], schools: [] };
+    const categoryStyle = window.RegistrationDashboardApi?.getCategoryStyleBreakdown?.()
+      || { status: 'loading', items: [] };
     const series = points => ({
       dates: points.map(point => point.date),
       categories: points.map(point => formatShortDate(point.date)),
       values: points.map(point => point.count)
     });
-    return { ...rankings, timelineStatus: timeline.status,
+    return { ...rankings, categoryStyle, timelineStatus: timeline.status,
       registrationsByDay: series(timeline.registrations), schoolsByDay: series(timeline.schools) };
   };
 
@@ -1734,14 +1738,14 @@ function initOrganizerDashboard() {
       }
     });
 
-    renderChart('topRegistrationSchools', chartElements.topRegistrationSchools, {
+    const stackedRegistrationOptions = (items, noData, height) => ({
       ...baseOptions,
-      noData: rankingNoData,
+      noData,
       chart: {
         ...baseOptions.chart,
         type: 'bar',
         stacked: true,
-        height: 280
+        height
       },
       dataLabels: { ...horizontalBarDataLabels,
         formatter: value => value > 0 ? formatInteger(value) : '',
@@ -1764,7 +1768,7 @@ function initOrganizerDashboard() {
           dataLabels: {
             position: 'center',
             total: { enabled: true, offsetX: 6,
-              formatter: (value, options) => formatInteger(metrics.topRegistrationSchools[options?.dataPointIndex]?.value ?? value),
+              formatter: (value, options) => formatInteger(items[options?.dataPointIndex]?.value ?? value),
               style: { color: ui.text, fontSize: '12px', fontWeight: 700 }
             }
           }
@@ -1776,9 +1780,9 @@ function initOrganizerDashboard() {
         ['VAL', 'registration_status_validated', 'Validated'],
         ['REJ', 'registration_status_rejected', 'Rejected']
       ].map(([status, key, fallback]) => ({ name: t(key, fallback),
-        data: metrics.topRegistrationSchools.map(item => item.byStatus[status]) })),
+        data: items.map(item => item.byStatus[status]) })),
       xaxis: {
-        categories: metrics.topRegistrationSchools.map((item) => item.label),
+        categories: items.map(item => item.label),
         labels: {
           style: { colors: ui.muted }
         }
@@ -1789,6 +1793,28 @@ function initOrganizerDashboard() {
         }
       }
     });
+    renderChart('topRegistrationSchools', chartElements.topRegistrationSchools,
+      stackedRegistrationOptions(metrics.topRegistrationSchools, rankingNoData, 280));
+
+    const { items, status } = metrics.categoryStyle;
+    if (chartElements.categoryStyle) {
+      chartElements.categoryStyle.dataset.apiState = status;
+      chartElements.categoryStyle.setAttribute('aria-busy', String(status === 'loading'));
+      const options = stackedRegistrationOptions(items, apiNoData(status), Math.max(140, items.length * 38 + 100));
+      renderChart('categoryStyle', chartElements.categoryStyle, {
+        ...options,
+        series: items.length ? options.series : [],
+        chart: { ...options.chart, animations: { enabled: false } },
+        legend: { ...options.legend, show: items.length > 0, position: 'top' },
+        grid: { ...options.grid, padding: { right: 42 } },
+        yaxis: { labels: { ...options.yaxis.labels, maxWidth: 250 } },
+        tooltip: { ...options.tooltip, x: { formatter: escapeRegistrationTooltipHtml } },
+        responsive: [{
+          breakpoint: 576,
+          options: { yaxis: { labels: { maxWidth: 105 } } }
+        }]
+      });
+    }
   };
 
   const renderDashboard = () => {

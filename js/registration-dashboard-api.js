@@ -186,7 +186,6 @@
     const schools = readTimelineSeries(state.timeline?.schools);
     return registrations && schools ? { status: 'ready', registrations, schools } : { ...empty, status: 'error' };
   };
-  window.RegistrationDashboardApi = { getSchoolRankings, getTimeline };
 
   const dashboardLayouts = ['organizer', 'school'].map(role => {
     const dashboard = document.getElementById(`registration${role === 'school' ? 'School' : 'Organizer'}Dashboard`);
@@ -206,6 +205,52 @@
       workshopHeading.textContent = t(workshopHeading.dataset.i18n, workshopsOnly ? 'Workshops' : 'Workshops and extras');
     }
   };
+
+  const groupCategoryStyleRows = rows => {
+    if (!Array.isArray(rows)) return null;
+    const combinations = new Map();
+    for (const row of rows) {
+      if (!row || !Number.isSafeInteger(row.count) || row.count < 0
+        || !registrationStates.includes(row.status)
+        || ![row.category_id, row.style_id].every(id => id === null || Number.isSafeInteger(id))
+        || ![row.category_name, row.style_name].every(name => name === null || typeof name === 'string')) return null;
+      const key = JSON.stringify([row.category_id, row.style_id]);
+      if (!combinations.has(key)) {
+        combinations.set(key, {
+          category: row.category_id === null ? null : row.category_name,
+          style: row.style_id === null ? null : row.style_name,
+          counts: new Map(),
+          total: 0
+        });
+      }
+      const combination = combinations.get(key);
+      if (combination.counts.has(row.status)) return null;
+      combination.counts.set(row.status, row.count);
+      combination.total += row.count;
+    }
+    return [...combinations.values()];
+  };
+
+  const getCategoryStyleBreakdown = () => {
+    const empty = { status: 'loading', items: [] };
+    const context = getContext();
+    if (context.role !== 'organizer' || registrationNavigationState.activeKey !== 'dashboard'
+      || !sameContext(state.context, context)) return empty;
+    if (state.status !== 'ready') return { ...empty, status: state.status };
+    const combinations = groupCategoryStyleRows(state.counts.registrations_by_category_style);
+    if (!combinations) return { ...empty, status: 'error' };
+    const noCategory = t('org_registrations_no_category', 'No category');
+    const noStyle = t('registration_dashboard_no_style', 'No style');
+    return {
+      status: 'ready',
+      items: combinations.map(({ category, style, counts, total }) => ({
+        label: `${category || noCategory} · ${style || noStyle}`,
+        value: total,
+        byStatus: Object.fromEntries(registrationStates.map(status => [status, counts.get(status) ?? 0]))
+      }))
+    };
+  };
+  window.RegistrationDashboardApi = { getSchoolRankings, getTimeline, getCategoryStyleBreakdown };
 
   const render = () => {
     const context = getContext();

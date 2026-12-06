@@ -213,6 +213,44 @@ for (const role of ['organizer', 'admin']) {
   });
 }
 
+test('category and style breakdown totals each ID pair and follows the school filter', async () => {
+  const h = harness('organizer');
+  try {
+    h.counts.registrations_by_category_style = [
+      { category_id: 8, category_name: 'Junior', style_id: 12, style_name: 'Jazz', status: 'VAL', count: 5 },
+      { category_id: 9, category_name: 'Junior', style_id: 12, style_name: 'Jazz', status: 'CRE', count: 2 },
+      { category_id: 8, category_name: 'Junior', style_id: 12, style_name: 'Jazz', status: 'PEN', count: 3 },
+      { category_id: null, category_name: null, style_id: 13, style_name: null, status: 'REJ', count: 1 },
+      { category_id: 10, category_name: null, style_id: null, style_name: null, status: 'PEN', count: 1 }
+    ];
+    await h.init();
+    const breakdown = () => JSON.parse(JSON.stringify(h.w.RegistrationDashboardApi.getCategoryStyleBreakdown()));
+    assert.deepEqual(breakdown(), { status: 'ready', items: [
+      { label: 'Junior · Jazz', value: 8, byStatus: { CRE: 0, PEN: 3, VAL: 5, REJ: 0 } },
+      { label: 'Junior · Jazz', value: 2, byStatus: { CRE: 2, PEN: 0, VAL: 0, REJ: 0 } },
+      { label: 'No category · No style', value: 1, byStatus: { CRE: 0, PEN: 0, VAL: 0, REJ: 1 } },
+      { label: 'No category · No style', value: 1, byStatus: { CRE: 0, PEN: 1, VAL: 0, REJ: 0 } }
+    ] });
+
+    h.w.document.documentElement.lang = 'es';
+    await tick();
+    assert.equal(breakdown().items[2].label, 'Sin categoría · Sin estilo');
+    assert.equal(h.calls.length, 1);
+    await openSchoolFilter(h);
+    let respond;
+    h.override = () => new Promise(resolve => { respond = resolve; });
+    await selectSchool(h, '4');
+    assert.equal(h.calls[1].url.searchParams.get('school_id'), '4');
+    assert.deepEqual(breakdown(), { status: 'loading', items: [] });
+
+    respond(h.response({ ...h.payload(), school_id: 4, counts: {
+      ...h.counts, registrations: 0, registrations_by_category_style: []
+    } }));
+    await tick();
+    assert.deepEqual(breakdown(), { status: 'ready', items: [] });
+  } finally { h.close(); }
+});
+
 test('school filter: a slow previous selection or error cannot overwrite a newer school or reset', async () => {
   const h = harness('organizer'); const pending = [];
   try {

@@ -35,6 +35,7 @@ for (const role of ['organizer', 'admin']) {
     const h = rankingsHarness(role);
     try {
       await h.init();
+      assert.ok(h.el('organizerDashboardCategoryStyle').nextElementSibling.contains(h.el('organizerDashboardTopSchoolsChart')));
       assert.deepEqual(h.chart('TopSchools').series[0].data, [18, 4]);
       assert.deepEqual(h.chart('TopSchools').xaxis.categories, ['API Academy', 'API Academy']);
       assert.deepEqual(h.chart('TopRegistrationSchools').series.map(series => series.data), [[1, 3], [2, 3], [8, 3], [1, 3]]);
@@ -60,6 +61,29 @@ for (const role of ['organizer', 'admin']) {
     } finally { h.close(); }
   });
 }
+
+test('category and style chart uses horizontal stacked status series with totals', async () => {
+  const h = rankingsHarness();
+  try {
+    h.rankings.registrations = 10;
+    h.rankings.registrations_by_category_style = [
+      { category_id: 8, category_name: 'Junior', style_id: 12, style_name: 'Jazz', status: 'PEN', count: 3 },
+      { category_id: 8, category_name: 'Junior', style_id: 12, style_name: 'Jazz', status: 'VAL', count: 5 },
+      { category_id: 9, category_name: 'Junior', style_id: 12, style_name: 'Jazz', status: 'CRE', count: 2 }
+    ];
+    await h.init();
+    const chart = h.rawCharts.get('organizerDashboardCategoryStyleChart');
+    assert.equal(chart.chart.type, 'bar');
+    assert.equal(chart.chart.stacked, true);
+    assert.equal(chart.plotOptions.bar.horizontal, true);
+    assert.equal(chart.legend.show, true);
+    assert.deepEqual(h.chart('CategoryStyle').xaxis.categories, ['Junior · Jazz', 'Junior · Jazz']);
+    assert.deepEqual(h.chart('CategoryStyle').series.map(series => series.data), [[0, 2], [3, 0], [5, 0], [0, 0]]);
+    assert.equal(chart.plotOptions.bar.dataLabels.total.formatter(0, { dataPointIndex: 0 }), '8');
+    assert.equal(chart.plotOptions.bar.dataLabels.total.formatter(0, { dataPointIndex: 1 }), '2');
+    assert.equal(h.apiGets().length, 1);
+  } finally { h.close(); }
+});
 
 test('rankings: API rankings and timeline require no school or choreography list requests', async () => {
   const h = rankingsHarness();
