@@ -712,8 +712,9 @@ window.RegistrationExtras = (() => {
   }
   function priceRegistrationPeriod(resource) {
     const event = getEvent();
-    const first = resource === 'workshops' ? event?.regWsStart || event?.registrationStart : event?.registrationStart;
-    const last = resource === 'workshops' ? event?.regWsEnd || event?.registrationEnd : event?.registrationEnd;
+    const workshops = ['workshops', 'packs'].includes(resource);
+    const first = workshops ? event?.regWsStart || event?.registrationStart : event?.registrationStart;
+    const last = workshops ? event?.regWsEnd || event?.registrationEnd : event?.registrationEnd;
     const start = calendarDay(String(first || '').slice(0, 10));
     const end = calendarDay(String(last || '').slice(0, 10));
     return { start, end, periodValid: Boolean(start && end && start <= end) };

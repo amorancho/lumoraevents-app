@@ -543,14 +543,14 @@ const workshopPricePeriods = [
   ['fallback start only', { regWsStart: '', regWsEnd: '2027-01-31' }, '2026-10-01', '2027-01-31'],
   ['workshop dates without general dates', { registrationStart: null, registrationEnd: null, regWsStart: '2026-09-01', regWsEnd: '2027-01-31' }, '2026-09-01', '2027-01-31']
 ];
-for (const mode of ['individual', 'bulk']) {
+for (const [mode, resource, productId] of [['individual', 'workshops', 11], ['bulk', 'workshops', null], ['individual', 'packs', 7]]) {
   for (const [name, dates, start, end] of workshopPricePeriods) {
-    test(`${mode} workshop prices use ${name} for date limits and save validation`, async () => {
+    test(`${mode} ${resource} prices use ${name} for date limits and save validation`, async () => {
       const h = harness({ role: 'organizer' });
       Object.assign(h.event, dates);
       try {
-        await h.init('extras-workshops');
-        await h.click(mode === 'bulk' ? '#extras-workshops [data-extras-action="bulk-prices"]' : '#extras-workshops [data-extras-action="prices"][data-id="11"]');
+        await h.init(`extras-${resource}`);
+        await h.click(mode === 'bulk' ? '#extras-workshops [data-extras-action="bulk-prices"]' : `#extras-${resource} [data-extras-action="prices"][data-id="${productId}"]`);
         const form = h.w.document.querySelector('#registrationExtrasModal form');
         const fields = mode === 'bulk' ? [...form.querySelectorAll('[data-range-field="inicio"], [data-range-field="fin"]')] : [form.elements.start_date, form.elements.end_date];
         for (const field of fields) {
@@ -573,29 +573,34 @@ for (const mode of ['individual', 'bulk']) {
         assert.equal(h.lastMutation(), undefined);
         await submitRange(start, end);
         assert.equal(h.lastMutation().method, 'POST');
-        assert.equal(h.lastMutation().path, mode === 'bulk' ? '/admin/workshops/prices' : '/admin/workshops/11/prices');
+        assert.equal(h.lastMutation().path, mode === 'bulk' ? '/admin/workshops/prices' : `/admin/${resource}/${productId}/prices`);
         assert.deepEqual(h.lastMutation().body, mode === 'bulk'
           ? { event_id: 42, ranges: [{ inicio: start, fin: end, precio: '25' }] }
           : { start_date: start, end_date: end, price: '25' });
+        if (mode === 'individual') {
+          await h.click('[data-extras-price-action="edit"][data-price-id="100"]');
+          await h.submit({ price: '30' });
+          assert.equal(h.lastMutation().method, 'PATCH');
+          assert.equal(h.lastMutation().path, `/admin/${resource}/${productId}/prices/100`);
+          assert.deepEqual(h.lastMutation().body, { price: '30' });
+        }
       } finally { h.close(); }
     });
   }
 }
 
-test('pack and service price limits retain the general registration period', async () => {
-  for (const [resource, productId] of [['packs', 7], ['services', 31]]) {
-    const h = harness({ role: 'organizer' });
-    Object.assign(h.event, { regWsStart: '2026-09-01', regWsEnd: '2027-01-31' });
-    try {
-      await h.init(`extras-${resource}`);
-      await h.click(`#extras-${resource} [data-extras-action="prices"][data-id="${productId}"]`);
-      const form = h.w.document.querySelector('#registrationExtrasModal form');
-      for (const name of ['start_date', 'end_date']) {
-        assert.equal(form.elements[name].min, '2026-10-01');
-        assert.equal(form.elements[name].max, '2026-12-31');
-      }
-    } finally { h.close(); }
-  }
+test('service price limits retain the general registration period', async () => {
+  const h = harness({ role: 'organizer' });
+  Object.assign(h.event, { regWsStart: '2026-09-01', regWsEnd: '2027-01-31' });
+  try {
+    await h.init('extras-services');
+    await h.click('#extras-services [data-extras-action="prices"][data-id="31"]');
+    const form = h.w.document.querySelector('#registrationExtrasModal form');
+    for (const name of ['start_date', 'end_date']) {
+      assert.equal(form.elements[name].min, '2026-10-01');
+      assert.equal(form.elements[name].max, '2026-12-31');
+    }
+  } finally { h.close(); }
 });
 
 test('date prices reject shared endpoints, reversed dates, outside dates and invalid amounts', async () => {
