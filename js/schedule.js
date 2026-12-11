@@ -137,7 +137,6 @@ function renderSchedule(data) {
     container.innerHTML = '';
 
     const days = Object.entries(data || {}).map(([date, items], index) => ({
-        date,
         key: normalizeScheduleDateKey(date) || date,
         items: Array.isArray(items) ? items : [],
         index
@@ -172,7 +171,7 @@ function renderSchedule(data) {
         const heading = document.createElement('h2');
         heading.className = 'schedule-day-single';
         heading.id = 'schedule-day-heading';
-        heading.innerHTML = createScheduleDayLabel(days[0].date);
+        heading.innerHTML = createScheduleDayLabel(days[0].key);
         panels[0].setAttribute('role', 'region');
         panels[0].setAttribute('aria-labelledby', heading.id);
         container.append(heading, panels[0]);
@@ -193,9 +192,9 @@ function renderSchedule(data) {
         tab.setAttribute('role', 'tab');
         tab.setAttribute('aria-controls', panels[index].id);
         tab.setAttribute('aria-selected', String(active));
-        tab.setAttribute('aria-label', formatDate(day.date));
+        tab.setAttribute('aria-label', formatDate(day.key));
         tab.tabIndex = active ? 0 : -1;
-        tab.innerHTML = createScheduleDayLabel(day.date);
+        tab.innerHTML = createScheduleDayLabel(day.key);
         panels[index].setAttribute('role', 'tabpanel');
         panels[index].setAttribute('aria-labelledby', tab.id);
         panels[index].tabIndex = 0;
@@ -234,11 +233,11 @@ function renderSchedule(data) {
     container.append(...panels);
 }
 
-function createScheduleDayLabel(date) {
-    const day = new Date(date);
+function createScheduleDayLabel(dateKey) {
+    const day = new Date(dateKey);
     const locale = getScheduleDateLocale();
-    const weekday = day.toLocaleDateString(locale, { weekday: 'long' }).toUpperCase();
-    const shortDate = day.toLocaleDateString(locale, { day: 'numeric', month: 'short' }).toUpperCase();
+    const weekday = day.toLocaleDateString(locale, { weekday: 'long', timeZone: 'UTC' }).toUpperCase();
+    const shortDate = day.toLocaleDateString(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).toUpperCase();
     return `<span class="schedule-day-weekday">${escapeHtml(weekday)}</span><span class="schedule-day-date">${escapeHtml(shortDate)}</span>`;
 }
 
@@ -576,9 +575,9 @@ function formatBreakMinutesLabel(minutes) {
     return `${Math.trunc(minutes)} ${t('minutes_short', 'min')}`;
 }
 
-function formatDate(dateStr) {
-    const d = new Date(dateStr);
-    return d.toLocaleDateString(getScheduleDateLocale(), { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase();
+function formatDate(dateKey) {
+    const day = new Date(dateKey);
+    return day.toLocaleDateString(getScheduleDateLocale(), { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }).toUpperCase();
 }
 
 function getScheduleDateLocale() {
