@@ -89,6 +89,7 @@
                       <th scope="col" style="width: 18%;" data-i18n="col_name">Name</th>
                       <th scope="col" style="width: 14%;" data-i18n="col_category">Category</th>
                       <th scope="col" style="width: 25%;" data-i18n="col_styles">Styles</th>
+                      <th id="choreographerHeader" class="d-none" scope="col" data-i18n="col_choreographer">Choreographer</th>
                       <th id="clubHeader" scope="col" style="width: 17%;" data-i18n="col_club">Club / School</th>
                       <th id="masterHeader" scope="col" style="width: 14%;" data-i18n="col_master">Master</th>
                       <th id="nationalityHeader" scope="col" style="width: 7%;" data-i18n="col_nationality">Nationality</th>
@@ -183,6 +184,12 @@
                 </select>
               </div>
             </div>  
+            <div class="row">
+              <div class="mb-3">
+                <label class="form-label" for="dancerChoreographer" data-i18n="col_choreographer">Choreographer</label>
+                <input type="text" class="form-control" id="dancerChoreographer" maxlength="200">
+              </div>
+            </div>
             <div class="row">
               <div class="mb-3">
                 <label class="form-label" for="editStyles" data-i18n="col_styles">Styles</label>
@@ -406,10 +413,10 @@
   <script src="js/utils.js"></script>
   <script src="js/header.js?v=20261002-1"></script>
   <script src="js/footer.js"></script>
-  <script src="js/common.js?v=20261005-2"></script>
+  <script src="js/common.js?v=20261216-1"></script>
   <script src="js/sidebar.js?v=20261005-3"></script>
   <script src="utils/countries.js"></script>
-  <script src="js/dancers.js?v=20261002-1"></script>
+  <script src="js/dancers.js?v=20261216-1"></script>
 
 </body>
 </html>

@@ -253,6 +253,7 @@ eventReadyPromise = new Promise(async (resolve, reject) => {
           ? data.registration_fee_type
           : (Number(data.registration_fee_cost) > 0 ? 'PAR' : 'NON'),
         showGender: data.show_gender === 1,
+        showChoreographer: Number(data.show_choreographer) === 1,
         hasAudienceVoting: data.has_audience_voting === 1,
         hasMultipleScenarios: data.has_multiple_scenarios === 1,
         hasAuthorization: data.registration_authorizations === 1,

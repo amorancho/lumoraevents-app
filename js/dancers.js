@@ -660,6 +660,7 @@ document.addEventListener('DOMContentLoaded', async function () {
     
     // Vaciar los campos del modal
     document.getElementById('dancerName').value = '';
+    document.getElementById('dancerChoreographer').value = '';
     document.getElementById('dancerEmail').value = '';
     document.getElementById('dancerLanguage').value = getEvent().language;
     document.getElementById('editCategory').selectedIndex = 0;
@@ -695,6 +696,7 @@ document.addEventListener('DOMContentLoaded', async function () {
       const dancer = dancers.find(d => d.id == id);
 
       document.getElementById('dancerName').value = dancer.name;
+      document.getElementById('dancerChoreographer').value = dancer.choreographer ?? '';
       document.getElementById('dancerEmail').value = dancer.email;
       document.getElementById('dancerLanguage').value = dancer.language;
       document.getElementById('editCategory').value = dancer.category_id;
@@ -748,6 +750,7 @@ document.addEventListener('DOMContentLoaded', async function () {
     const id = document.getElementById('editForm').dataset.id;
 
     const inputName = document.getElementById('dancerName');
+    const inputChoreographer = document.getElementById('dancerChoreographer');
     const inputEmail = document.getElementById('dancerEmail');
     const inputLanguage = document.getElementById('dancerLanguage');
     const inputCategory = document.getElementById('editCategory');
@@ -760,6 +763,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 
     const dancerData = {
       name: inputName.value.trim().toUpperCase(),
+      choreographer: inputChoreographer.value.trim() || null,
       category_id: parseInt(inputCategory.value, 10),
       styles: selectedValues,
       master_id: shouldShowDancerMasters() && inputMaster.value ? parseInt(inputMaster.value, 10) : null,
@@ -897,6 +901,8 @@ function loadDancers() {
   const showFlags = shouldShowDancerFlags();
   const showClubs = shouldShowDancerClubs();
   const showMasters = shouldShowDancerMasters();
+  const showChoreographer = Boolean(getEvent().showChoreographer);
+  document.getElementById('choreographerHeader').classList.toggle('d-none', !showChoreographer);
   const dancersTable = document.getElementById('dancersTable');
   const dancersMobileCards = document.getElementById('dancersMobileCards');
   dancersTable.innerHTML = ''; // Clear existing rows
@@ -949,6 +955,12 @@ function loadDancers() {
           </div>
       </td>
     `;
+    if (showChoreographer) {
+      const choreographerCell = row.insertCell(3);
+      choreographerCell.className = 'align-middle';
+      choreographerCell.textContent = dancer.choreographer ?? '';
+    }
+
     const editButton = row.querySelector('.btn-edit-dancer');
     const deleteButton = row.querySelector('.btn-delete-dancer');
     const editLabel = t('edit_dancer', 'Edit Dancer');
