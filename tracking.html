@@ -28,14 +28,22 @@
         <div class="col-12 col-xl-3 tracking-left-column">
           <div class="card tracking-left-card">
             <div class="card-header tracking-left-card-header">
-              <h2 class="tracking-panel-title"><i class="bi bi-trophy" aria-hidden="true"></i><span data-i18n="tracking_competitions_title">Competiciones</span></h2>
               <div class="tracking-left-header-actions">
+                <h2 class="tracking-panel-title"><i class="bi bi-trophy" aria-hidden="true"></i><span data-i18n="tracking_competitions_title">Competiciones</span></h2>
                 <button class="btn btn-outline-secondary btn-sm d-none d-lg-inline-flex tracking-org-sidebar-toggle" id="trackingOrgSidebarToggle" type="button" aria-controls="trackingOrganizationSidebar" aria-expanded="false" aria-label="Mostrar menú" title="Mostrar menú" data-i18n-aria-label="tracking_show_menu" data-i18n-title="tracking_show_menu">
                   <i class="bi bi-list" aria-hidden="true"></i>
                 </button>
                 <button class="btn btn-warning btn-sm" id="exportBtn" type="button"><i class="bi bi-download" aria-hidden="true"></i><span data-i18n="results_button">Resultados</span></button>
+              </div>
+              <div class="tracking-left-header-rankings">
                 <button class="btn btn-outline-primary btn-sm" id="categoryGeneralRankingBtn" type="button" aria-haspopup="dialog" aria-controls="categoryGeneralRankingModal">
-                  <i class="bi bi-list-ol" aria-hidden="true"></i><span data-i18n="tracking_general_ranking_button">Clas. general</span>
+                  <span data-i18n="tracking_general_ranking_button">Clas. general</span>
+                </button>
+                <button class="btn btn-outline-primary btn-sm" id="choreographerRankingBtn" type="button" aria-haspopup="dialog" aria-controls="choreographerRankingModal" data-bs-toggle="modal" data-bs-target="#choreographerRankingModal">
+                  <span data-i18n="tracking_choreographer_ranking_title">Mejor Coreógrafo</span>
+                </button>
+                <button class="btn btn-outline-primary btn-sm" id="schoolRankingBtn" type="button" aria-haspopup="dialog" aria-controls="schoolRankingModal" data-bs-toggle="modal" data-bs-target="#schoolRankingModal">
+                  <span data-i18n="tracking_school_ranking_title">Mejor Escuela</span>
                 </button>
               </div>
             </div>
@@ -178,6 +186,70 @@
           <div class="modal-footer">
             <button type="button" class="btn btn-outline-primary btn-sm me-auto d-none" id="categoryGeneralRankingRetry" data-i18n="tracking_general_ranking_retry">Reintentar</button>
             <button type="button" class="btn btn-outline-secondary btn-sm d-none" id="categoryGeneralRankingBack" data-i18n="tracking_general_ranking_back">Cambiar competiciones</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" data-i18n="close">Cerrar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal fade lm-modal tracking-modal" id="choreographerRankingModal" tabindex="-1" aria-labelledby="choreographerRankingTitle" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title" id="choreographerRankingTitle" data-i18n="tracking_choreographer_ranking_title">Mejor Coreógrafo</h5>
+          </div>
+          <div class="modal-body">
+            <p class="text-muted text-center d-none" id="choreographerRankingLoading" role="status" data-i18n="loading">Cargando...</p>
+            <p class="text-muted text-center d-none" id="choreographerRankingEmpty" role="status" data-i18n="tracking_choreographer_ranking_empty">No hay coreógrafos en la clasificación.</p>
+            <div class="alert alert-danger d-none" id="choreographerRankingError" role="alert" data-i18n="tracking_choreographer_ranking_error">No se pudo cargar la clasificación de coreógrafos.</div>
+            <div class="table-responsive d-none" id="choreographerRankingTable">
+              <table class="table lm-table tracking-category-ranking-table align-middle">
+                <thead>
+                  <tr>
+                    <th scope="col" data-i18n="tracking_general_ranking_position">Pos.</th>
+                    <th scope="col" data-i18n="tracking_choreographer_ranking_name">Coreógrafo</th>
+                    <th scope="col" class="text-end" data-i18n="tracking_choreographer_ranking_count">Actuaciones</th>
+                    <th scope="col" class="text-end" data-i18n="tracking_choreographer_ranking_average">Nota media</th>
+                  </tr>
+                </thead>
+                <tbody id="choreographerRankingRows"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-primary btn-sm me-auto d-none" id="choreographerRankingRetry" data-i18n="tracking_general_ranking_retry">Reintentar</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" data-i18n="close">Cerrar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal fade lm-modal tracking-modal" id="schoolRankingModal" tabindex="-1" aria-labelledby="schoolRankingTitle" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title" id="schoolRankingTitle" data-i18n="tracking_school_ranking_title">Mejor Escuela</h5>
+          </div>
+          <div class="modal-body">
+            <p class="text-muted text-center d-none" id="schoolRankingLoading" role="status" data-i18n="loading">Cargando...</p>
+            <p class="text-muted text-center d-none" id="schoolRankingEmpty" role="status" data-i18n="tracking_school_ranking_empty">No hay escuelas en la clasificación.</p>
+            <div class="alert alert-danger d-none" id="schoolRankingError" role="alert" data-i18n="tracking_school_ranking_error">No se pudo cargar la clasificación de escuelas.</div>
+            <div class="table-responsive d-none" id="schoolRankingTable">
+              <table class="table lm-table tracking-category-ranking-table align-middle">
+                <thead>
+                  <tr>
+                    <th scope="col" data-i18n="tracking_general_ranking_position">Pos.</th>
+                    <th scope="col" data-i18n="tracking_school_ranking_name">Escuela</th>
+                    <th scope="col" class="text-end" data-i18n="tracking_choreographer_ranking_count">Actuaciones</th>
+                    <th scope="col" class="text-end" data-i18n="tracking_choreographer_ranking_average">Nota media</th>
+                  </tr>
+                </thead>
+                <tbody id="schoolRankingRows"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-primary btn-sm me-auto d-none" id="schoolRankingRetry" data-i18n="tracking_general_ranking_retry">Reintentar</button>
             <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" data-i18n="close">Cerrar</button>
           </div>
         </div>

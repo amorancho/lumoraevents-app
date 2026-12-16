@@ -484,6 +484,66 @@ async function exportClassificationResults(eventId, competitionIds = [], format 
   downloadBlobFile(blob, filename);
 }
 
+function initEventRanking(prefix, endpoint, nameField) {
+  const element = suffix => document.getElementById(`${prefix}${suffix}`);
+  const modal = element('Modal');
+  if (!modal || modal.dataset.initialized) return;
+  modal.dataset.initialized = 'true';
+  const loading = element('Loading');
+  const empty = element('Empty');
+  const error = element('Error');
+  const table = element('Table');
+  const rows = element('Rows');
+  const retry = element('Retry');
+  let controller;
+
+  async function loadRanking() {
+    controller?.abort();
+    controller = new AbortController();
+    const { signal } = controller;
+    const eventId = getEvent()?.id;
+    rows.replaceChildren();
+    for (const target of [empty, error, table, retry]) target.classList.add('d-none');
+    loading.classList.remove('d-none');
+
+    try {
+      if (!eventId) throw new Error('Missing event ID');
+      const params = new URLSearchParams({ event_id: eventId });
+      const response = await lumoraApiFetch(`/api/competitions/${endpoint}?${params}`,
+        { cache: 'no-store', signal }, { auth: 'required', eventContext: 'current' });
+      if (!response.ok) throw new Error(`Ranking request failed (${response.status})`);
+      const data = await response.json();
+      if (signal.aborted) return;
+      const ranking = Array.isArray(data) ? data : data?.ranking;
+      if (String(getEvent()?.id) !== String(eventId)
+          || (data?.event_id != null && String(data.event_id) !== String(eventId))
+          || !Array.isArray(ranking)) throw new Error('Invalid event ranking');
+
+      for (const entry of ranking) {
+        const row = rows.insertRow();
+        const values = [entry.position, entry[nameField], entry.performances_count, entry.average_score];
+        values.forEach((value, index) => {
+          const cell = row.insertCell();
+          cell.textContent = value;
+          if (index >= 2) cell.classList.add('text-end');
+        });
+      }
+      (ranking.length ? table : empty).classList.remove('d-none');
+    } catch {
+      if (!signal.aborted) {
+        error.classList.remove('d-none');
+        retry.classList.remove('d-none');
+      }
+    } finally {
+      if (!signal.aborted) loading.classList.add('d-none');
+    }
+  }
+
+  modal.addEventListener('show.bs.modal', loadRanking);
+  modal.addEventListener('hide.bs.modal', () => controller?.abort());
+  retry.addEventListener('click', loadRanking);
+}
+
 function initCategoryGeneralRanking() {
   const element = suffix => document.getElementById(`categoryGeneralRanking${suffix}`);
   const button = element('Btn');
@@ -2388,6 +2448,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   trackingUiState.sidebarFilters = loadTrackingSidebarFilters();
   initClassificationExportOptions();
   initCategoryGeneralRanking();
+  initEventRanking('choreographerRanking', 'choreographer-ranking', 'choreographer');
+  initEventRanking('schoolRanking', 'school-ranking', 'club_name');
   initTrackingDancersOrderModal();
   initPenaltyAssignmentModal();
   bindSidebarFilters();
