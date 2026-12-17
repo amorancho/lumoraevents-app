@@ -9018,7 +9018,7 @@ function initOrganizerRegistrationsTab() {
           isFree: getRegistrationPrice(registration) === 0,
           strikeThroughAmount,
           musicInfo,
-          syncroInfo,
+          syncroInfo: getSyncroStatusBadgeInfo(registration.syncro_status),
           hasObservations,
           actions: [
             { className: 'btn-registration-notes', variant: 'btn-outline-info', icon: 'bi-chat-left-text', label: t('registration_competitions_observations', 'Observations'), title: notesLabel },

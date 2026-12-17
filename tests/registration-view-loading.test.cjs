@@ -44,6 +44,25 @@ for (const [role, panel, expected] of cases) {
   });
 }
 
+test('view loading: organizer registrations display synchronization on desktop and mobile', async () => {
+  const h = harness();
+  h.overrides.set('GET /api/registrations/choreographies', () => ({
+    data: [{ id: 21, name: 'Test choreography', school_id: 4, status: 'VAL', syncro_status: 'SYNCRO_OK' }]
+  }));
+  try {
+    await h.boot('org-registrations');
+    assert.deepEqual(h.errors, []);
+    assert.deepEqual(h.messages, []);
+
+    const indicator = h.el('orgRegistrationsTable').querySelector('.registration-table-sync-icon');
+    assert.equal(indicator.getAttribute('aria-label'), 'Synchronized');
+    assert.ok(indicator.querySelector('.bi-check-circle-fill'));
+    const mobileCard = h.el('orgRegistrationsMobileCards').querySelector('.registration-mobile-card');
+    assert.match(mobileCard.textContent, /Test choreography/);
+    assert.match(mobileCard.textContent, /Synchronized/);
+  } finally { h.close(); }
+});
+
 test('view loading: lists belong to their own view and refresh on every entry', async () => {
   const h = harness();
   let participantReads = 0;
