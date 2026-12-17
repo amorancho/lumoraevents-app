@@ -1401,16 +1401,28 @@ test('a participant lookup failure cannot silently remove the person from an exi
 test('own and organizer booking lists and details resolve participant IDs from the shared endpoint', async () => {
   for (const role of ['school', 'organizer', 'admin']) {
     const h = harness({ role });
+    h.event.start = '2026-12-09T12:00:00';
+    if (role !== 'school') h.data.bookings[1].attendee_id = 23;
     try {
       await h.init(); await h.navigate(role === 'school' ? 'extras-my-bookings' : 'extras-bookings');
       const pane = h.w.document.getElementById(role === 'school' ? 'extras-my-bookings' : 'extras-bookings');
-      assert.match(pane.querySelector('tbody').textContent, /Ada Lovelace/);
-      assert.match(pane.querySelector('.extras-mobile-list').textContent, /Ada Lovelace/);
+      for (const selector of ['tbody', '.extras-mobile-list']) {
+        const content = pane.querySelector(selector).textContent;
+        if (role === 'school') {
+          assert.match(content, /Ada Lovelace/);
+          assert.doesNotMatch(content, /Ada Lovelace \(/);
+        } else {
+          assert.match(content, /Ada Lovelace \(35\)/);
+          assert.match(content, /Katherine Johnson/);
+          assert.doesNotMatch(content, /Katherine Johnson \(/);
+        }
+      }
       const call = h.calls.find(call => call.path === '/api/participants');
       assert.equal(call.url.searchParams.get('event_id'), '42');
       assert.equal(call.url.searchParams.get('school_id'), role === 'school' ? '2' : null);
       await h.click('[data-extras-action="details"][data-id="51"]');
-      assert.match(h.w.document.querySelector('#registrationExtrasModal').textContent, /Ada Lovelace/);
+      assert.match(h.w.document.querySelector('#registrationExtrasModal').textContent,
+        role === 'school' ? /Ada Lovelace/ : /Ada Lovelace \(35\)/);
       assert.equal(h.calls.some(call => call.path.includes('/attendees')), false);
     } finally { h.close(); }
   }
@@ -1588,6 +1600,8 @@ for (const role of ['organizer', 'admin']) {
 test('validated extras summary loads once with the current event policy for organizer and admin', async () => {
   for (const role of ['organizer', 'admin']) {
     const h = attendanceHarness({ role });
+    h.event.start = '2026-12-09T12:00:00';
+    h.validatedSummary.workshops[0].bookings[1].attendee.date_of_birth = '2010-12-09';
     try {
       await h.init();
       assert.ok(h.w.getVisibleRegistrationNavItems().some(item => item.key === 'extras-summary'));
@@ -1602,6 +1616,9 @@ test('validated extras summary loads once with the current event policy for orga
       const pane = h.w.document.querySelector('#extras-summary');
       assert.equal(pane.querySelector('[data-summary-kind="workshops"]').getAttribute('aria-pressed'), 'true');
       assert.equal(pane.querySelectorAll('[data-summary-product]').length, 3);
+      assert.match(pane.textContent, /Ana García \(35\)/);
+      assert.match(pane.textContent, /Grace Hopper \(16\)/);
+      assert.equal(h.calls.filter(call => call.path === '/api/participants').length, 1);
       assert.match(pane.textContent, /Capacidad: 30/);
       assert.match(pane.textContent, /Reservas validadas: 2/);
       assert.match(pane.textContent, /Teacher/);
@@ -1614,6 +1631,8 @@ test('validated extras summary loads once with the current event policy for orga
       assert.match(pane.textContent, /Técnica <unsafe>/);
       assert.equal(pane.querySelectorAll('[data-summary-booking="51"]').length, 1);
       await h.click('[data-summary-kind="packs"]');
+      assert.match(pane.textContent, /Ana García \(35\)/);
+      assert.equal(h.calls.filter(call => call.path === '/api/participants').length, 1);
       assert.match(pane.textContent, /FIXED/);
       assert.match(pane.textContent, /FLEX/);
       assert.match(pane.textContent, /Número de workshops: 2/);
@@ -1679,13 +1698,24 @@ test('validated extras summary preserves service rows and quantities and falls b
 
 test('validated extras summary booking IDs open the existing administrative booking detail', async () => {
   const h = attendanceHarness();
+  h.event.start = '2026-12-09T12:00:00';
   try {
     await h.init(); await h.navigate('extras-summary');
     await h.click('[data-summary-expand="true"]');
     await h.click('[data-summary-booking="51"]');
     assert.ok(h.calls.some(call => call.path === '/admin/bookings/51'));
     assert.equal(h.w.document.querySelector('#registrationExtrasModal').classList.contains('show'), true);
-    assert.match(h.w.document.querySelector('#registrationExtrasModal').textContent, /Ada Lovelace/);
+    assert.match(h.w.document.querySelector('#registrationExtrasModal').textContent, /Ada Lovelace \(35\)/);
+  } finally { h.close(); }
+});
+
+test('validated extras summary keeps participant names when the birth date lookup fails', async () => {
+  const h = attendanceHarness({ overrides: { 'GET /api/participants': () => ({ status: 500, data: {} }) } });
+  try {
+    await h.init(); await h.navigate('extras-summary');
+    const pane = h.w.document.querySelector('#extras-summary');
+    const booking = pane.querySelector('[data-summary-booking="51"]').closest('li');
+    assert.equal(booking.querySelector('dd strong').textContent, 'Ana García');
   } finally { h.close(); }
 });
 

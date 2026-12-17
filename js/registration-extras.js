@@ -31,9 +31,20 @@ window.RegistrationExtras = (() => {
   const ids = (item) => [...new Set((item?.workshop_ids || item?.workshops?.map(w => w.id) || []).map(Number))];
   const sameIds = (a, b) => a.length === b.length && a.every(value => b.includes(value));
   const participantName = (item) => item?.name || [item?.first_name, item?.last_name].filter(Boolean).join(' ');
-  const bookingAttendee = (item, participants = []) => participantName(participants.find(person => String(person.id) === String(item.attendee_id)))
-    || participantName(item.attendee) || participantName(item.participant) || item.attendee_name || item.participant_name
-    || [item.attendee_first_name, item.attendee_last_name].filter(Boolean).join(' ') || '—';
+  const participantNameWithAge = (name, birthDate) => {
+    const age = calculateAge(getDateOnlyValue(birthDate), getRegistrationAgeReferenceDate());
+    return Number.isInteger(age) && age >= 0 ? `${name} (${age})` : name;
+  };
+  const bookingAttendee = (item, participants = [], { showAge = false } = {}) => {
+    const participant = participants.find(person => String(person.id) === String(item.attendee_id));
+    const name = participantName(participant) || participantName(item.attendee) || participantName(item.participant)
+      || item.attendee_name || item.participant_name || [item.attendee_first_name, item.attendee_last_name].filter(Boolean).join(' ');
+    if (!name) return '—';
+    if (!showAge) return name;
+
+    const birthDate = participant?.date_of_birth || item.attendee?.date_of_birth || item.participant?.date_of_birth;
+    return participantNameWithAge(name, birthDate);
+  };
   const bookingConcept = (item) => item.pack?.name || item.pack_name || item.service?.name || item.service_name || item.workshop?.name || item.workshop_name || item.workshops?.map(w => w.name).join(', ') || item.item_name || item.name || '—';
   const accountName = (item) => item.account?.name || item.registration_school?.name || item.school?.name || item.account_name || item.school_name || `#${item.registration_school_id ?? '—'}`;
   const typeName = (type) => type === 'GALA' ? 'Gala' : text({ WORKSHOP: 'workshop', PACK: 'pack', SERVICE: 'service' }[type] || 'type');
@@ -158,6 +169,21 @@ window.RegistrationExtras = (() => {
       const data = await request('/admin/summary');
       if (!sameEvent(generation) || serial !== ctx.request) return;
       if (String(data?.event_id) !== state.eventKey || !['workshops', 'packs', 'services'].every(kind => Array.isArray(data[kind]) && data[kind].every(item => Array.isArray(item.bookings)))) throw new Error(text('invalid_response'));
+
+      let participants = [];
+      const needsBirthDates = [data.workshops, data.packs, data.services].some(items =>
+        items.some(item => item.bookings.some(({ attendee }) => attendee?.id != null && !attendee.date_of_birth))
+      );
+      if (needsBirthDates) {
+        try {
+          participants = await loadBookingParticipants();
+        } catch (error) {
+          if (error?.name === 'AbortError') return;
+          // Keep the summary available if the optional age lookup fails.
+        }
+      }
+      if (!sameEvent(generation) || serial !== ctx.request || !contextVisible(ctx)) return;
+      ctx.summaryBirthDates = new Map(participants.map(person => [String(person.id), person.date_of_birth]));
       ctx.summaryData = { ...data, workshops: data.workshops.filter(item => item.ws_type === 'WS'), galas: data.workshops.filter(item => item.ws_type === 'GA') };
       renderValidatedSummary(ctx);
     } catch (error) {
@@ -174,8 +200,11 @@ window.RegistrationExtras = (() => {
   function summaryBookingMatches(booking, query) {
     return summarySearchValue([booking.booking_id, booking.attendee?.id, booking.attendee?.name, booking.account?.id, booking.account?.name, booking.account?.user_type, booking.pack?.id, booking.pack?.name, booking.item_type, typeName(booking.item_type)].join(' ')).includes(query);
   }
-  function summaryBookingMarkup(booking) {
-    const person = booking.attendee?.name ?? booking.account?.name ?? text('summary_no_name');
+  function summaryBookingMarkup(booking, birthDates) {
+    const attendee = booking.attendee;
+    const person = attendee?.name
+      ? participantNameWithAge(attendee.name, attendee.date_of_birth || birthDates.get(String(attendee.id)))
+      : attendee?.name ?? booking.account?.name ?? text('summary_no_name');
     const account = booking.account;
     const accountType = account?.user_type === 'SCH' ? text('school') : account?.user_type === 'PAR' ? text('individual') : account?.user_type || '—';
     const origin = `${html(typeName(booking.item_type))}${booking.pack ? `<br><strong>${html(booking.pack.name ?? text('summary_no_name'))}</strong>` : ''}`;
@@ -200,7 +229,7 @@ window.RegistrationExtras = (() => {
     list.innerHTML = `<div class="extras-summary-products">${products.map(({ item, bookings }) => {
       const key = `${kind}-${item.id}`;
       const meta = ['workshops', 'galas'].includes(kind) ? `${html(item.teacher || '—')} · ${html(workshopTimestamp(item.start_at))} – ${html(workshopTimestamp(item.end_at))}` : kind === 'packs' ? `${html(text(item.mode === 'FLEX' ? 'flex' : 'fixed'))} (${html(item.mode)}) · ${html(text('workshop_count'))}: ${html(item.workshop_count)}` : '';
-      return `<details class="extras-summary-product lm-card" data-summary-product="${html(key)}"${ctx.summaryOpen.has(key) ? ' open' : ''}><summary><span class="extras-summary-product-heading"><strong>${html(item.name ?? text('summary_no_name'))}</strong>${meta ? `<span class="extras-summary-meta">${meta}</span>` : ''}</span><span class="extras-summary-badges"><span class="lm-status lm-status-${isActive(item) ? 'success' : 'neutral'}">${html(text(isActive(item) ? 'active' : 'inactive'))}</span>${['workshops', 'galas'].includes(kind) ? `<span class="lm-status lm-status-neutral">${html(text('capacity'))}: ${html(item.capacity)}</span>` : ''}<span class="lm-status lm-status-success">${html(text('summary_validated'))}: ${html(item.validated_count)}</span><span class="lm-status lm-status-info">${html(text('quantity'))}: ${html(item.total_quantity)}</span></span><i class="bi bi-chevron-down extras-summary-chevron" aria-hidden="true"></i></summary><div class="lm-card-body">${query ? `<p class="small text-body-secondary">${html(text('summary_matching'))}: ${bookings.length} / ${item.bookings.length}</p>` : ''}${bookings.length ? `<ul class="extras-summary-bookings">${bookings.map(summaryBookingMarkup).join('')}</ul>` : `<p class="text-body-secondary mb-0">${html(text('summary_no_bookings'))}</p>`}</div></details>`;
+      return `<details class="extras-summary-product lm-card" data-summary-product="${html(key)}"${ctx.summaryOpen.has(key) ? ' open' : ''}><summary><span class="extras-summary-product-heading"><strong>${html(item.name ?? text('summary_no_name'))}</strong>${meta ? `<span class="extras-summary-meta">${meta}</span>` : ''}</span><span class="extras-summary-badges"><span class="lm-status lm-status-${isActive(item) ? 'success' : 'neutral'}">${html(text(isActive(item) ? 'active' : 'inactive'))}</span>${['workshops', 'galas'].includes(kind) ? `<span class="lm-status lm-status-neutral">${html(text('capacity'))}: ${html(item.capacity)}</span>` : ''}<span class="lm-status lm-status-success">${html(text('summary_validated'))}: ${html(item.validated_count)}</span><span class="lm-status lm-status-info">${html(text('quantity'))}: ${html(item.total_quantity)}</span></span><i class="bi bi-chevron-down extras-summary-chevron" aria-hidden="true"></i></summary><div class="lm-card-body">${query ? `<p class="small text-body-secondary">${html(text('summary_matching'))}: ${bookings.length} / ${item.bookings.length}</p>` : ''}${bookings.length ? `<ul class="extras-summary-bookings">${bookings.map(booking => summaryBookingMarkup(booking, ctx.summaryBirthDates)).join('')}</ul>` : `<p class="text-body-secondary mb-0">${html(text('summary_no_bookings'))}</p>`}</div></details>`;
     }).join('') || `<p class="text-body-secondary py-4">${html(text(data[kind].length ? 'summary_no_matches' : 'empty'))}</p>`}</div>`;
     list.querySelectorAll('[data-summary-product]').forEach(details => {
       details.addEventListener('toggle', () => {
@@ -346,7 +375,10 @@ window.RegistrationExtras = (() => {
     if (key === 'mode') return html(text(row.mode === 'FLEX' ? 'flex' : 'fixed'));
     if (key === 'type') return html(typeName(row.item_type));
     if (key === 'concept' || (key === 'name' && ctx.resource === 'bookings')) return html(bookingConcept(row));
-    if (key === 'attendee') return html(bookingAttendee(row, ctx.participants));
+    if (key === 'attendee') {
+      const showAge = ['extras-bookings', 'extras-summary'].includes(ctx.mount?.id);
+      return html(bookingAttendee(row, ctx.participants, { showAge }));
+    }
     if (key === 'account') return html(accountName(row));
     if (key === 'workshops') {
       const workshopIds = [...new Set([...(row.workshop_ids || []), ...(row.workshops || []).map(workshop => workshop.id)].map(Number))];
@@ -1318,7 +1350,7 @@ window.RegistrationExtras = (() => {
         if (target.dataset.summaryBooking) {
           const bookingId = id(target.dataset.summaryBooking);
           if (!ctx.summaryData || !getSummaryKinds().some(kind => ctx.summaryData[kind].some(item => item.bookings.some(booking => Number(booking.booking_id) === bookingId)))) return;
-          await openDetails({ resource: 'bookings', accountId: null, participants: [] }, { id: bookingId });
+          await openDetails({ mount: ctx.mount, resource: 'bookings', accountId: null, participants: [] }, { id: bookingId });
           return;
         }
       }
