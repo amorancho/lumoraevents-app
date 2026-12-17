@@ -3366,6 +3366,41 @@
   line-height: 1;
 }
 
+.registration-member-disclosure > summary {
+  display: flex;
+  align-items: baseline;
+  gap: var(--lm-space-2);
+  list-style: none;
+  cursor: pointer;
+}
+.registration-member-disclosure > summary::-webkit-details-marker { display: none; }
+.registration-member-disclosure > summary::before {
+  content: '';
+  flex: 0 0 .45rem;
+  height: .45rem;
+  border: solid var(--lm-cyan);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-.1rem) rotate(45deg);
+}
+.registration-member-disclosure[open] > summary::before {
+  transform: rotate(225deg);
+}
+.registration-member-disclosure > summary:focus-visible {
+  outline: 2px solid var(--lm-cyan);
+  outline-offset: 3px;
+}
+.registration-member-disclosure__content {
+  max-inline-size: clamp(10rem, 13vw, 15rem);
+  margin: var(--lm-space-1) 0 0 var(--lm-space-3);
+  color: var(--lm-text-muted);
+  font-size: var(--lm-font-card-meta);
+  overflow-wrap: anywhere;
+}
+.registration-member-disclosure__content ul {
+  margin: 0;
+  padding-inline-start: var(--lm-space-4);
+}
+
 @media (min-width: 768px) {
   .registration-page :is(#org-registrations, #competitions) > .card > .card-body {
     padding: .75rem !important;

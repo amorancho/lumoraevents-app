@@ -63,6 +63,52 @@ test('view loading: organizer registrations display synchronization on desktop a
   } finally { h.close(); }
 });
 
+test('organizer registrations disclose participant names for fixed sizes 1 to 3 and the 2 to 3 range', async () => {
+  const h = harness();
+  h.overrides.set('GET /api/registrations/categories', () => ({ data: [
+    { id: 1, min_par: '1', max_par: '1' },
+    { id: 2, min_par: 2, max_par: 2 },
+    { id: 3, min_par: 3, max_par: 3 },
+    { id: 4, min_par: 2, max_par: 3 },
+    { id: 5, min_par: 4, max_par: 4 },
+    { id: 7, min_par: 1, max_par: 3 }
+  ] }));
+  h.overrides.set('GET /api/registrations/choreographies', () => ({ data: [
+    { id: 1, reg_category_id: 1, name: 'Solo', members: [{ name: 'Ada' }] },
+    { id: 2, reg_category_id: 2, name: 'Duo', participants: [{ participant_name: 'Bea' }, { participant: { name: 'Cora' } }] },
+    { id: 3, reg_category_id: 3, name: 'Trio', members: [31, 32, 33] },
+    { id: 4, reg_category_id: 4, name: 'Duo or trio', members: [{ name: 'Dani' }, { name: 'Ines' }] },
+    { id: 5, reg_category_id: 5, name: 'Quartet', members: [{ name: 'Eva' }] },
+    { id: 6, name: 'Uncategorized', members: [] },
+    { id: 7, reg_category_id: 7, name: 'Solo to trio', members: [{ name: 'Jo' }] }
+  ] }));
+  const detailPath = '/api/registrations/3';
+  h.overrides.set(`GET ${detailPath}`, () => ({ data: { members: [
+    { name: 'Fran' }, { name: 'Gabi' }, { name: 'Hugo' }
+  ] } }));
+
+  try {
+    await h.boot('org-registrations');
+    const disclosures = [...h.el('orgRegistrationsTable').querySelectorAll('details')];
+    assert.deepEqual(disclosures.map(details => details.closest('tr').dataset.id), ['1', '2', '3', '4']);
+    assert.ok(disclosures.every(details => !details.open));
+    const names = details => [...details.querySelectorAll('li')].map(item => item.textContent);
+    assert.deepEqual(names(disclosures[0]), ['Ada']);
+    assert.deepEqual(names(disclosures[1]), ['Bea', 'Cora']);
+    assert.deepEqual(names(disclosures[3]), ['Dani', 'Ines']);
+    assert.equal(disclosures[1].closest('td').getAttribute('data-tsv-value'), 'Duo');
+    assert.equal(h.el('orgRegistrationsMobileCards').querySelectorAll('details').length, 4);
+
+    assert.equal(pathCounts(h)[detailPath], undefined);
+    disclosures[2].querySelector('summary').click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(disclosures[2].open, true);
+    assert.deepEqual(names(disclosures[2]), ['Fran', 'Gabi', 'Hugo']);
+    assert.equal(pathCounts(h)[detailPath], 1);
+    assert.deepEqual(h.errors, []);
+  } finally { h.close(); }
+});
+
 test('view loading: lists belong to their own view and refresh on every entry', async () => {
   const h = harness();
   let participantReads = 0;

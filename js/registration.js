@@ -7441,7 +7441,7 @@ function createRegistrationMobileCard(options = {}) {
   const name = document.createElement('h3');
   name.className = 'registration-mobile-card__name';
   name.textContent = options.name || '-';
-  identity.appendChild(name);
+  identity.appendChild(options.wrapName ? options.wrapName(name) : name);
 
   if (options.schoolName) {
     const school = document.createElement('div');
@@ -8585,6 +8585,75 @@ function initOrganizerRegistrationsTab() {
     }).filter(Boolean);
   };
 
+  const createMemberDisclosure = (registration, name) => {
+    const details = document.createElement('details');
+    details.className = 'registration-member-disclosure';
+    const summary = document.createElement('summary');
+    const label = t('org_registrations_action_members', 'Participantes');
+    summary.setAttribute('aria-label', `${name.textContent} · ${label}`);
+    summary.appendChild(name);
+    details.appendChild(summary);
+
+    const content = document.createElement('div');
+    content.className = 'registration-member-disclosure__content';
+    content.setAttribute('aria-live', 'polite');
+    details.appendChild(content);
+
+    const getNames = (members) => members.map(member =>
+      [member?.name, member?.participant_name, member?.participant?.name]
+        .find(value => typeof value === 'string' && value.trim())?.trim()
+    ).filter(Boolean);
+
+    const renderNames = (names) => {
+      if (!names.length) {
+        content.textContent = t('registration_competitions_members_empty', 'No hay miembros añadidos.');
+        return;
+      }
+      const list = document.createElement('ul');
+      names.forEach(memberName => {
+        const item = document.createElement('li');
+        item.textContent = memberName;
+        list.appendChild(item);
+      });
+      content.replaceChildren(list);
+    };
+
+    const members = getRegistrationMembersList(registration);
+    const names = getNames(members || []);
+    if (members && hasCompleteRegistrationMembersList(registration) && names.length === members.length) {
+      renderNames(names);
+      return details;
+    }
+
+    let loading = false;
+    const loadNames = async () => {
+      if (!details.open || loading || !details.isConnected) return;
+      loading = true;
+      content.textContent = t('registration_quotas_loading', 'Cargando…');
+      const data = await fetchRegistrationDetails(registration.id).catch(() => null);
+      loading = false;
+      const fetchedMembers = getRegistrationMembersList(data);
+      const fetchedNames = getNames(fetchedMembers || []);
+      if (fetchedMembers && fetchedNames.length === fetchedMembers.length) {
+        renderNames(fetchedNames);
+        details.removeEventListener('toggle', loadNames);
+        return;
+      }
+
+      const error = document.createElement('div');
+      error.textContent = t('registration_participants_load_error', 'Error al cargar los participantes.');
+      const availableNames = fetchedNames.length >= names.length ? fetchedNames : names;
+      if (availableNames.length) {
+        renderNames(availableNames);
+        content.appendChild(error);
+      } else {
+        content.replaceChildren(error);
+      }
+    };
+    details.addEventListener('toggle', loadNames);
+    return details;
+  };
+
   const openMembersModal = async (registration) => {
     if (!registration) return;
 
@@ -8849,15 +8918,25 @@ function initOrganizerRegistrationsTab() {
         schoolCell.classList.toggle('d-none', getEvent()?.registrationIndividual === true);
         row.appendChild(schoolCell);
 
+        const categoryId = registration?.reg_category_id ?? registration?.category_id ?? registration?.reg_category?.id ?? '';
+        const category = categoryById.get(`${categoryId}`) || registration.reg_category;
+        const minParticipants = normalizeNumber(category?.min_par);
+        const maxParticipants = normalizeNumber(category?.max_par);
+        const showMemberDisclosure = ([1, 2, 3].includes(minParticipants) && minParticipants === maxParticipants)
+          || (minParticipants === 2 && maxParticipants === 3);
         const nameCell = document.createElement('td');
         const nameText = document.createElement('span');
         nameText.className = 'registration-table-name';
         nameText.textContent = registration.name || registration.choreography || '-';
-        nameCell.appendChild(nameText);
+        if (showMemberDisclosure) {
+          nameCell.setAttribute('data-tsv-value', nameText.textContent);
+          nameCell.appendChild(createMemberDisclosure(registration, nameText));
+        } else {
+          nameCell.appendChild(nameText);
+        }
         row.appendChild(nameCell);
 
-        const categoryId = registration?.reg_category_id ?? registration?.category_id ?? registration?.reg_category?.id ?? '';
-        const categoryName = registration.category_name || categoryById.get(`${categoryId}`)?.name || '-';
+        const categoryName = registration.category_name || category?.name || '-';
         const styleId = registration?.reg_style_id ?? registration?.style_id ?? registration?.reg_style?.id ?? '';
         const styleName = registration.style_name || styleById.get(`${styleId}`)?.name || '-';
         row.appendChild(createRegistrationTableCategoryCell(categoryName, styleName));
@@ -9005,7 +9084,8 @@ function initOrganizerRegistrationsTab() {
 
         mobileCards.appendChild(createRegistrationMobileCard({
           registration,
-          name: registration.name || registration.choreography || '-',
+          name: nameText.textContent,
+          wrapName: showMemberDisclosure ? name => createMemberDisclosure(registration, name) : null,
           schoolName: getEvent()?.registrationIndividual === true
             ? '' : registration.school_name || registration.school?.name || '-',
           statusInfo,
