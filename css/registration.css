@@ -3352,12 +3352,13 @@
   border-radius: var(--lm-radius-pill);
   vertical-align: middle;
 }
-.registration-page .registrations-desktop-table [tabindex]:focus-visible {
+.registration-page .registrations-desktop-table [tabindex]:focus-visible,
+.registration-page .registration-table-sync-icon:focus-visible {
   outline: 2px solid var(--lm-cyan);
   outline-offset: 3px;
 }
 
-.registration-page .registrations-desktop-table .registration-table-sync-icon {
+.registration-page .registration-table-sync-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;

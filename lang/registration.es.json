@@ -494,6 +494,7 @@
   "registration_categories_header_music_duration": "Dur. música",
   "registration_categories_header_music_min_duration": "Dur. mín.",
   "registration_categories_header_music_max_duration": "Dur. máx.",
+  "registration_categories_music_duration_max_label": "Máx.",
   "registration_categories_min_par": "Mín. participantes",
   "registration_categories_max_par": "Máx. participantes",
   "registration_categories_min_years": "Mín. años",

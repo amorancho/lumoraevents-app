@@ -5437,6 +5437,35 @@ function getSyncroStatusBadgeInfo(status) {
   }
 }
 
+function createRegistrationTableSyncCell(status) {
+  const { label } = getSyncroStatusBadgeInfo(status);
+  const syncroState = `${status || ''}`;
+  const iconClass = syncroState === 'NOT_APPLICABLE'
+    ? 'bi-dash-circle text-info'
+    : syncroState === 'SYNCRO_OK'
+      ? 'bi-check-circle-fill text-success'
+      : `bi-x-circle ${syncroState === 'PEN_UPDATE' ? 'text-warning' : 'text-secondary'}`;
+
+  const indicator = document.createElement('span');
+  indicator.className = 'registration-table-sync-icon';
+  indicator.tabIndex = 0;
+  indicator.setAttribute('aria-label', label);
+  indicator.setAttribute('data-bs-toggle', 'tooltip');
+  indicator.setAttribute('data-bs-placement', 'top');
+  indicator.setAttribute('data-bs-title', label);
+
+  const icon = document.createElement('i');
+  icon.className = `bi ${iconClass}`;
+  icon.setAttribute('aria-hidden', 'true');
+  indicator.appendChild(icon);
+
+  const cell = document.createElement('td');
+  cell.className = 'text-center';
+  cell.setAttribute('data-tsv-value', label);
+  cell.appendChild(indicator);
+  return cell;
+}
+
 function parseChoreoStatusSummary(status) {
   if (status === null || status === undefined) {
     return [];
@@ -6082,6 +6111,13 @@ function initRegistrationCategoriesTab() {
     return `${minutes}:${String(seconds).padStart(2, '0')}`;
   };
 
+  const formatCategoryMusicDuration = (category) => {
+    const min = formatDurationValue(category.music_min_duration);
+    const max = formatDurationValue(category.music_max_duration);
+    if (!min && max) return `${t('registration_categories_music_duration_max_label', 'Máx.')} ${max}`;
+    return `${min || '-'} - ${max || '-'}`;
+  };
+
   const parseDurationValue = (value) => {
     const raw = `${value ?? ''}`.trim();
     if (!raw) return null;
@@ -6441,6 +6477,13 @@ function initRegistrationCategoriesTab() {
 
   const createCategoryPriceRanges = (category) => createRegistrationCategoryPriceRanges(category);
 
+  const formatCategoryParticipantsRange = (category) => {
+    const min = normalizeNumber(category.min_par);
+    const max = normalizeNumber(category.max_par);
+    if (min !== null && min === max) return String(min);
+    return `${category.min_par ?? '-'} - ${category.max_par ?? '-'}`;
+  };
+
   const createCategoryYearsRange = (category) => {
     const range = document.createElement('div');
     range.className = 'd-inline-flex flex-column align-items-center gap-1';
@@ -6517,7 +6560,7 @@ function initRegistrationCategoriesTab() {
       createCategoryMobileMetric(
         'bi-people',
         t('registration_categories_header_participants', 'NÚM. PART.'),
-        `${category.min_par ?? '-'} - ${category.max_par ?? '-'}`
+        formatCategoryParticipantsRange(category)
       ),
       createCategoryMobileMetric(
         'bi-calendar3',
@@ -6527,7 +6570,7 @@ function initRegistrationCategoriesTab() {
       createCategoryMobileMetric(
         'bi-music-note-beamed',
         t('registration_categories_header_music_duration', 'DUR. MÚSICA'),
-        `${formatDurationValue(category.music_min_duration) || '-'} - ${formatDurationValue(category.music_max_duration) || '-'}`
+        formatCategoryMusicDuration(category)
       ),
       createCategoryMobileMetric(
         'bi-person-exclamation',
@@ -6626,7 +6669,7 @@ function initRegistrationCategoriesTab() {
 
       const participantsCell = document.createElement('td');
       participantsCell.className = 'text-center text-nowrap';
-      participantsCell.textContent = `${category.min_par ?? '-'} - ${category.max_par ?? '-'}`;
+      participantsCell.textContent = formatCategoryParticipantsRange(category);
       row.appendChild(participantsCell);
 
       const yearsCell = document.createElement('td');
@@ -6641,7 +6684,7 @@ function initRegistrationCategoriesTab() {
 
       const musicDurationCell = document.createElement('td');
       musicDurationCell.className = 'text-center text-nowrap';
-      musicDurationCell.textContent = `${formatDurationValue(category.music_min_duration) || '-'} - ${formatDurationValue(category.music_max_duration) || '-'}`;
+      musicDurationCell.textContent = formatCategoryMusicDuration(category);
       row.appendChild(musicDurationCell);
 
       const priceCell = document.createElement('td');
@@ -6663,14 +6706,7 @@ function initRegistrationCategoriesTab() {
       }));
       row.appendChild(choreoStatusCell);
 
-      const syncroCell = document.createElement('td');
-      syncroCell.className = 'text-center';
-      const syncroBadge = document.createElement('span');
-      const syncroInfo = getSyncroStatusBadgeInfo(category.syncro_status);
-      syncroBadge.className = `badge ${syncroInfo.className}`;
-      syncroBadge.textContent = syncroInfo.label;
-      syncroCell.appendChild(syncroBadge);
-      row.appendChild(syncroCell);
+      row.appendChild(createRegistrationTableSyncCell(category.syncro_status));
 
       const actionsCell = document.createElement('td');
       actionsCell.className = 'text-center';
@@ -8898,29 +8934,7 @@ function initOrganizerRegistrationsTab() {
         configureRegistrationTableBadge(musicBadge, musicInfo.label);
         row.appendChild(musicCell);
 
-        const syncroCell = document.createElement('td');
-        syncroCell.className = 'text-center';
-        const syncroInfo = getSyncroStatusBadgeInfo(registration.syncro_status);
-        const syncroIcon = document.createElement('span');
-        const syncroState = `${registration.syncro_status || ''}`;
-        const syncroIconClass = syncroState === 'NOT_APPLICABLE'
-          ? 'bi-dash-circle text-info'
-          : syncroState === 'SYNCRO_OK'
-            ? 'bi-check-circle-fill text-success'
-            : `bi-x-circle ${syncroState === 'PEN_UPDATE' ? 'text-warning' : 'text-secondary'}`;
-        syncroIcon.className = 'registration-table-sync-icon';
-        syncroIcon.tabIndex = 0;
-        syncroIcon.setAttribute('aria-label', syncroInfo.label);
-        syncroIcon.setAttribute('data-bs-toggle', 'tooltip');
-        syncroIcon.setAttribute('data-bs-placement', 'top');
-        syncroIcon.setAttribute('data-bs-title', syncroInfo.label);
-        const icon = document.createElement('i');
-        icon.className = `bi ${syncroIconClass}`;
-        icon.setAttribute('aria-hidden', 'true');
-        syncroIcon.appendChild(icon);
-        syncroCell.setAttribute('data-tsv-value', syncroInfo.label);
-        syncroCell.appendChild(syncroIcon);
-        row.appendChild(syncroCell);
+        row.appendChild(createRegistrationTableSyncCell(registration.syncro_status));
 
         const actionsCell = document.createElement('td');
         actionsCell.className = 'text-center';
