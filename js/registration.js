@@ -2816,14 +2816,15 @@ function initParticipantsTab(role) {
   };
 
   const validateAuthorizationFile = (file) => {
-    if (!file) return t('registration_authorization_file_required', 'Selecciona un archivo PDF.');
-    const hasPdfExtension = /\.pdf$/i.test(file.name || '');
-    const hasPdfMimeType = file.type === 'application/pdf' || (!file.type && hasPdfExtension);
-    if (!hasPdfExtension || !hasPdfMimeType) {
-      return t('registration_authorization_file_invalid', 'El archivo debe ser un PDF válido.');
+    if (!file) return t('registration_authorization_file_required', 'Selecciona un archivo PDF, JPG o PNG.');
+    const mimeTypes = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png' };
+    const extension = /\.(pdf|jpe?g|png)$/i.exec(file.name || '')?.[1].toLowerCase();
+    const expectedMimeType = mimeTypes[extension];
+    if (!expectedMimeType || (file.type && file.type !== expectedMimeType)) {
+      return t('registration_authorization_file_invalid', 'El archivo debe ser un PDF, JPG o PNG válido.');
     }
     if (file.size > PARTICIPANT_AUTHORIZATION_MAX_SIZE) {
-      return t('registration_authorization_file_too_large', 'El PDF no puede superar los 10 MiB.');
+      return t('registration_authorization_file_too_large', 'El archivo no puede superar los 10 MiB.');
     }
     return '';
   };
