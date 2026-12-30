@@ -2647,15 +2647,6 @@ function initParticipantsTab(role) {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
   };
 
-  const buildParticipantAuthorizationUrl = (participantId, action = '') => {
-    const eventIdValue = getEvent()?.id || registrationState.school?.event_id;
-    if (!participantId || !eventIdValue) return '';
-
-    const params = new URLSearchParams({ event_id: `${eventIdValue}` });
-    const suffix = action ? `/${action}` : '';
-    return `${API_BASE_URL}/api/participants/${encodeURIComponent(participantId)}/authorization${suffix}?${params.toString()}`;
-  };
-
   const setAuthorizationFeedback = (message = '', variant = 'danger') => {
     if (!authorizationElements.feedback) return;
     authorizationElements.feedback.className = `alert alert-${variant}${message ? '' : ' d-none'}`;
@@ -2759,61 +2750,23 @@ function initParticipantsTab(role) {
     participantAuthorizationModal.show();
   };
 
-  const viewParticipantAuthorization = async (participant, triggerButton) => {
-    if (!participant?.id || !registrationParticipantHasAuthorization(participant)) return;
-
-    const previewWindow = window.open('', '_blank');
-    if (previewWindow) previewWindow.opener = null;
-    const originalHtml = triggerButton?.innerHTML || '';
-    if (triggerButton) {
-      triggerButton.disabled = true;
-      triggerButton.innerHTML = '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span>';
-    }
-
-    try {
-      const url = buildParticipantAuthorizationUrl(participant.id, 'download');
-      if (!url) throw new Error(t('registration_authorization_view_error', 'Error al abrir la autorización.'));
-      const response = await fetch(url);
-      const data = await safeJsonResponse(response);
-      if (!response.ok) {
-        throw new Error(data?.error || t('registration_authorization_view_error', 'Error al abrir la autorización.'));
+  const viewParticipantAuthorization = (participant, triggerButton) =>
+    openRegistrationParticipantAuthorization(participant, triggerButton, {
+      request: fetch,
+      onLoaded(data) {
+        authorizationFileInfo = data;
+        if (authorizationParticipant && `${authorizationParticipant.id}` === `${participant.id}`) {
+          syncAuthorizationModal();
+        }
+      },
+      onError(message) {
+        if (authorizationModalEl?.classList.contains('show')) {
+          setAuthorizationFeedback(message, 'danger');
+        } else {
+          showMessageModal(message, t('error_title', 'Error'));
+        }
       }
-      const signedUrl = getSafeRegistrationDocumentUrl(data?.url);
-      if (!signedUrl) {
-        throw new Error(t('registration_authorization_view_error', 'Error al abrir la autorización.'));
-      }
-
-      authorizationFileInfo = data;
-      if (authorizationParticipant && `${authorizationParticipant.id}` === `${participant.id}`) {
-        syncAuthorizationModal();
-      }
-      if (previewWindow) {
-        previewWindow.location.replace(signedUrl);
-      } else {
-        const link = document.createElement('a');
-        link.href = signedUrl;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-      }
-    } catch (error) {
-      if (error?.name === 'AbortError') return;
-      previewWindow?.close();
-      const message = error?.message || t('registration_authorization_view_error', 'Error al abrir la autorización.');
-      if (authorizationModalEl?.classList.contains('show')) {
-        setAuthorizationFeedback(message, 'danger');
-      } else {
-        showMessageModal(message, t('error_title', 'Error'));
-      }
-    } finally {
-      if (triggerButton) {
-        triggerButton.disabled = false;
-        triggerButton.innerHTML = originalHtml;
-      }
-    }
-  };
+    });
 
   const validateAuthorizationFile = (file) => {
     if (!file) return t('registration_authorization_file_required', 'Selecciona un archivo PDF, JPG o PNG.');
@@ -4574,7 +4527,57 @@ function registrationParticipantHasAuthorization(participant) {
   return hasDocumentId || authorizationFlag === 'true' || Number(authorizationFlag) === 1;
 }
 
-function appendRegistrationAuthorizationStatus(container, participant) {
+function buildParticipantAuthorizationUrl(participantId, action = '') {
+  const eventIdValue = getEvent()?.id || registrationState.school?.event_id;
+  if (!participantId || !eventIdValue) return '';
+
+  const params = new URLSearchParams({ event_id: `${eventIdValue}` });
+  const suffix = action ? `/${action}` : '';
+  return `${API_BASE_URL}/api/participants/${encodeURIComponent(participantId)}/authorization${suffix}?${params.toString()}`;
+}
+
+async function openRegistrationParticipantAuthorization(participant, triggerButton, { request, onLoaded, onError }) {
+  const participantId = participant?.participant_id ?? participant?.id;
+  if (!participantId || !registrationParticipantHasAuthorization(participant)) return;
+
+  const previewWindow = window.open('', '_blank');
+  if (previewWindow) previewWindow.opener = null;
+  const originalHtml = triggerButton.innerHTML;
+  triggerButton.disabled = true;
+  triggerButton.innerHTML = '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span>';
+  const errorMessage = t('registration_authorization_view_error', 'Error al abrir la autorización.');
+
+  try {
+    const url = buildParticipantAuthorizationUrl(participantId, 'download');
+    if (!url) throw new Error(errorMessage);
+    const response = await request(url);
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(data?.error || errorMessage);
+    const signedUrl = getSafeRegistrationDocumentUrl(data?.url);
+    if (!signedUrl) throw new Error(errorMessage);
+
+    onLoaded?.(data);
+    if (previewWindow) {
+      previewWindow.location.replace(signedUrl);
+    } else {
+      const link = document.createElement('a');
+      link.href = signedUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+  } catch (error) {
+    previewWindow?.close();
+    if (error?.name !== 'AbortError') onError(error?.message || errorMessage);
+  } finally {
+    triggerButton.disabled = false;
+    triggerButton.innerHTML = originalHtml;
+  }
+}
+
+function appendRegistrationAuthorizationStatus(container, participant, request) {
   if (!container) return;
 
   const hasAuthorization = registrationParticipantHasAuthorization(participant);
@@ -4594,6 +4597,30 @@ function appendRegistrationAuthorizationStatus(container, participant) {
 
   statusBadge.append(statusIcon, statusText);
   container.replaceChildren(statusBadge);
+  if (!hasAuthorization || !(participant.participant_id ?? participant.id)) return;
+
+  const viewButton = document.createElement('button');
+  viewButton.type = 'button';
+  viewButton.className = 'btn btn-outline-primary btn-sm ms-1 btn-view-member-authorization';
+  viewButton.setAttribute('aria-label', t('registration_authorization_view', 'Ver autorización'));
+  viewButton.innerHTML = '<i class="bi bi-eye me-1" aria-hidden="true"></i>';
+  viewButton.append(t('registration_authorization_view_short', 'Ver'));
+
+  const feedback = document.createElement('div');
+  feedback.className = 'small text-danger text-wrap';
+  feedback.setAttribute('role', 'alert');
+  feedback.hidden = true;
+  viewButton.addEventListener('click', () => {
+    feedback.hidden = true;
+    openRegistrationParticipantAuthorization(participant, viewButton, {
+      request,
+      onError(message) {
+        feedback.textContent = message;
+        feedback.hidden = false;
+      }
+    });
+  });
+  container.append(viewButton, feedback);
 }
 
 function appendRegistrationAgeWithMinorBadge(container, age) {
@@ -4616,7 +4643,7 @@ function appendRegistrationAgeWithMinorBadge(container, age) {
   container.replaceChildren(ageWrap);
 }
 
-function createRegistrationMemberMobileCard(member, { age, ageRangeStatus, readOnly = true, showPrice = false, priceText = '' }) {
+function createRegistrationMemberMobileCard(member, { age, ageRangeStatus, readOnly = true, showPrice = false, priceText = '', authorizationRequest }) {
   const card = document.createElement('article');
   card.className = 'registration-member-card';
   card.dataset.id = member.id;
@@ -4654,7 +4681,9 @@ function createRegistrationMemberMobileCard(member, { age, ageRangeStatus, readO
     value.title = getRegistrationAgeTooltipText();
   });
   if (getEvent()?.showGender) addDetail(t('registration_competitions_member_gender', 'Gender'), value => { value.textContent = member.gender || '-'; });
-  if (getEvent()?.hasAuthorizations === true) addDetail(t('registration_authorization', 'Authorization'), value => appendRegistrationAuthorizationStatus(value, member));
+  if (getEvent()?.hasAuthorizations === true) {
+    addDetail(t('registration_authorization', 'Authorization'), value => appendRegistrationAuthorizationStatus(value, member, authorizationRequest));
+  }
   if (showPrice) addDetail(t('registration_payments_amount_label', 'Amount'), value => { value.textContent = priceText; });
   card.append(header, details);
   return card;
@@ -8468,7 +8497,7 @@ function initOrganizerRegistrationsTab() {
       if (getEvent()?.hasAuthorizations === true) {
         const authorizationCell = document.createElement('td');
         authorizationCell.className = 'text-center text-nowrap';
-        appendRegistrationAuthorizationStatus(authorizationCell, member);
+        appendRegistrationAuthorizationStatus(authorizationCell, member, fetch);
         row.appendChild(authorizationCell);
       }
 
@@ -8483,6 +8512,7 @@ function initOrganizerRegistrationsTab() {
       mobileCards?.appendChild(createRegistrationMemberMobileCard(member, {
         age: memberAge,
         ageRangeStatus,
+        authorizationRequest: fetch,
         showPrice: showMemberPrice,
         priceText: showMemberPrice ? formatCurrencyDisplay(member.price) : ''
       }));

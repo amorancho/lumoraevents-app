@@ -923,7 +923,7 @@
       if (getEvent()?.hasAuthorizations === true) {
         const authorizationCell = document.createElement('td');
         authorizationCell.className = 'text-center text-nowrap';
-        appendRegistrationAuthorizationStatus(authorizationCell, member);
+        appendRegistrationAuthorizationStatus(authorizationCell, member, fetch);
         row.appendChild(authorizationCell);
       }
 
@@ -941,6 +941,7 @@
         age: memberAge,
         ageRangeStatus,
         readOnly,
+        authorizationRequest: fetch,
         showPrice: showMemberPrice,
         priceText: showMemberPrice
           ? (member.pricePendingCalculation
@@ -1157,7 +1158,7 @@
     if (!Array.isArray(members)) return [];
     return members.map(member => {
       if (member && typeof member === 'object') {
-        const memberId = member.participant_id;
+        const memberId = member.participant_id ?? member.id;
         const fallback = memberId ? participantsById.get(`${memberId}`) : null;
         return {
           ...fallback,
